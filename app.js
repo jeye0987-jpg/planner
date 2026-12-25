@@ -1,6 +1,7 @@
 // 개인 플래너: 캘린더, 목표, 저장소. 채팅은 chat.js 가 맡는다.
 import { initChat, refreshChat } from "./chat.js";
 import { initLock } from "./lock.js";
+import { initSync, connectSync, disconnectSync, syncNow, syncInfo } from "./sync.js";
 import { normRule, ruleDatesInMonth, describeRule, lunarToSolar } from "./rules.js";
 
 const STORE_KEY = "planner.data.v1";
@@ -32,6 +33,7 @@ export const store = {
     this._occ.clear();
     this.data.updatedAt = new Date().toISOString();
     try { localStorage.setItem(STORE_KEY, JSON.stringify(this.data)); } catch { /* 저장 실패는 화면 동작을 막지 않는다 */ }
+    this.onSave?.(); // 동기화가 켜져 있으면 잠시 뒤 저장소에 올린다
   },
   addEvent(fields) {
     const e = normEvent({ id: uid(), createdAt: new Date().toISOString(), ...fields });
@@ -569,6 +571,30 @@ $("backup-import").addEventListener("click", () => {
 });
 $("settings-close").addEventListener("click", closeSheets);
 
+/* ---------- 설정: 동기화 ---------- */
+function renderSync() {
+  const info = syncInfo();
+  $("sync-form").hidden = info.enabled;
+  $("sync-on").hidden = !info.enabled;
+  if (!info.enabled && !$("sync-repo").value) $("sync-repo").value = info.repo;
+  $("sync-status").textContent = info.enabled
+    ? `${info.repo} 저장소와 연결됨. ${info.status.text}`
+    : "꺼져 있습니다. 일정은 이 기기에만 저장됩니다." + (info.status.state === "error" ? " " + info.status.text : "");
+  $("sync-dot").hidden = !(info.enabled && info.status.state === "error");
+}
+$("sync-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const token = $("sync-token").value.trim();
+  if (!token) return;
+  $("sync-status").textContent = "연결하는 중…";
+  await connectSync(token, $("sync-repo").value);
+  if (syncInfo().status.state === "error") { const msg = syncInfo().status.text; disconnectSync(); $("sync-status").textContent = "연결하지 못했습니다. " + msg; $("sync-form").hidden = false; $("sync-on").hidden = true; return; }
+  $("sync-token").value = "";
+  renderSync();
+});
+$("sync-now").addEventListener("click", syncNow);
+$("sync-off").addEventListener("click", () => { disconnectSync(); renderSync(); });
+
 /* ---------- 화면 고정과 키보드 ---------- */
 // 시트를 보이는 영역의 가운데에 두기 위해, 키보드가 올라오면 줄어든 높이를 CSS 변수로 넘긴다.
 const vv = window.visualViewport;
@@ -585,6 +611,8 @@ store.load();
 initChat({ store, describeRule, onDataChange: () => { renderCalendar(); renderGoals(); } });
 showTab("calendar");
 loadHolidays().then(renderCalendar);
+initSync({ store, onChange: () => { renderCalendar(); renderGoals(); if (!$("sheet").hidden && $("edit-pane").hidden) renderSheet(); }, onStatus: renderSync });
+renderSync();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) renderCalendar(); });
 
 /* ---------- 자동 업데이트 ---------- */
