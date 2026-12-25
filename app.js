@@ -227,7 +227,7 @@ function renderMonth(el, first) {
     const evs = store.eventsOn(key);
     evs.slice(0, maxChips).forEach((e) => {
       const c = document.createElement("span");
-      c.className = "chip" + (e.done ? " done" : "");
+      c.className = "chip" + (e.done ? " done" : isPast(e.date) ? " past" : "");
       c.textContent = e.title;
       btn.append(c);
     });
@@ -378,7 +378,7 @@ function renderSheet() {
     ul.append(p);
   }
   for (const e of evs) ul.append(itemRow(e.isRule ? {
-    id: e.id, title: e.title, meta: metaOf(e), done: e.done,
+    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date),
     onToggle: () => { // 반복 일정의 완료는 날짜마다 따로 기록한다
       const r = store.data.rules.find((x) => x.id === e.ruleId);
       if (r) { if (r.done[e.date]) delete r.done[e.date]; else r.done[e.date] = true; store.save(); }
@@ -390,15 +390,17 @@ function renderSheet() {
       renderSheet(); renderCalendar();
     },
   } : {
-    id: e.id, title: e.title, meta: metaOf(e), done: e.done,
+    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date),
     onToggle: () => { store.updateEvent(e.id, { done: !e.done }); renderSheet(); renderCalendar(); },
     onOpen: () => openEdit(e.id),
     onDelete: () => { store.removeEvent(e.id); renderSheet(); renderCalendar(); },
   }));
 }
-function itemRow({ id, title, meta, done, onToggle, onOpen, onDelete }) {
+// 이틀 이상 지난 일정은 완료한 것처럼 줄을 그어 보여 준다. 완료 기록 자체는 바꾸지 않는다.
+const isPast = (date) => date <= ymd(addDays(new Date(), -2));
+function itemRow({ id, title, meta, done, past, onToggle, onOpen, onDelete }) {
   const li = document.createElement("li");
-  if (done) li.classList.add("done");
+  if (done) li.classList.add("done"); else if (past) li.classList.add("past");
   li.dataset.id = id;
   const row = document.createElement("div");
   row.className = "row";
