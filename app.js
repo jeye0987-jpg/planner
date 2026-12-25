@@ -321,10 +321,6 @@ window.addEventListener("resize", centerMonths);
 
 /* ---------- 날짜 상세 시트 ---------- */
 let sheetDate = null, editId = null;
-function dday(date) {
-  const diff = Math.round((parse(date) - parse(today())) / 86400000);
-  return diff === 0 ? "오늘" : diff > 0 ? `D - ${diff}` : `D + ${-diff}`;
-}
 function openSheet(date) {
   sheetDate = date;
   showPane(false);
@@ -347,7 +343,8 @@ function beforeText(min) { return min >= 1440 ? `${Math.round(min / 1440)}일 �
 function renderSheet() {
   const d = parse(sheetDate), mark = markOf(sheetDate);
   $("sheet-date").textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEK[d.getDay()]})`;
-  $("sheet-sub").textContent = [dday(sheetDate), ...(mark ? mark.names : [])].join(" · ");
+  $("sheet-sub").textContent = mark ? mark.names.join(" · ") : "";
+  $("sheet-sub").hidden = !mark;
   const ul = $("sheet-list");
   ul.textContent = "";
   const evs = store.eventsOn(sheetDate);
@@ -412,6 +409,7 @@ $("sheet-form").addEventListener("submit", (ev) => {
   store.addEvent({ title: v, date: sheetDate });
   $("sheet-input").value = "";
   renderSheet(); renderCalendar();
+  $("sheet-list").scrollTop = $("sheet-list").scrollHeight; // 방금 넣은 줄이 보이게 한다
 });
 function openEdit(id) {
   const e = store.data.events.find((x) => x.id === id);
