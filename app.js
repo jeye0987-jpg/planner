@@ -588,6 +588,32 @@ showTab("calendar");
 loadHolidays().then(renderCalendar);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) renderCalendar(); });
 
+/* ---------- 자동 업데이트 ---------- */
+// 아이폰은 홈 화면 앱을 다시 열어도 예전 화면을 그대로 되살리는 일이 많다.
+// 그래서 앱이 화면에 나올 때마다 서버의 버전을 확인하고, 달라졌으면 스스로 새로 고친다.
+let runningVersion = null;
+async function readVersion(bust) {
+  const res = await fetch("version.json" + (bust ? "?t=" + Date.now() : ""), { cache: "no-store" });
+  return (await res.json()).v;
+}
+async function checkUpdate() {
+  if (!navigator.onLine || !runningVersion) return;
+  if (!$("sheet").hidden || !$("settings").hidden || document.activeElement?.matches?.("input, textarea")) return; // 입력 중에는 건드리지 않는다
+  try {
+    const latest = await readVersion(true);
+    let tried = null;
+    try { tried = sessionStorage.getItem("planner.reloadedFor"); } catch { /* 없어도 된다 */ }
+    if (latest && latest !== runningVersion && tried !== latest) {
+      try { sessionStorage.setItem("planner.reloadedFor", latest); } catch { /* 없어도 된다 */ }
+      location.reload();
+    }
+  } catch { /* 오프라인이거나 응답이 이상하면 다음 기회에 확인한다 */ }
+}
+readVersion(false).then((v) => { runningVersion = v; $("app-version").textContent = "앱 버전: " + v; checkUpdate(); }).catch(() => {});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
+window.addEventListener("online", checkUpdate);
+setInterval(checkUpdate, 10 * 60 * 1000);
+
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
   navigator.serviceWorker.register("sw.js").catch(() => { /* 지원하지 않는 환경에서는 온라인 전용으로 동작한다 */ });
 }
