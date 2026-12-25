@@ -359,7 +359,7 @@ function setAlarm(value) {
   if (e.isRule) store.updateRule(e.ruleId, { alarm: value });
   else store.updateEvent(e.id, { alarm: value });
   $("alarm").hidden = true; alarmFor = null;
-  renderSheet();
+  renderSheet(); renderCalendar();
 }
 $("alarm").addEventListener("submit", (ev) => { ev.preventDefault(); if ($("alarm-time").value) setAlarm($("alarm-time").value); });
 $("alarm-off").addEventListener("click", () => setAlarm(null));
