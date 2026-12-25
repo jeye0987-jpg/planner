@@ -66,7 +66,7 @@ export function buildTools(betaTool) {
   return [
     betaTool({
       name: "add_events",
-      description: "플래너에 날짜가 정해진 일정을 추가한다. 반복되는 일정(매주, 매달, 매년, 음력, ○일마다)은 이 도구로 날짜를 여러 개 넣지 말고 add_rule 로 규칙 하나를 만든다. 사용자가 일정 추가를 요청했을 때만 호출한다.",
+      description: "플래너에 날짜가 정해진 일정을 추가한다. 반복되는 일정(매주, 매달, 매년, ○일마다)은 이 도구로 날짜를 여러 개 넣지 말고 add_rule 로 규칙 하나를 만든다. 사용자가 일정 추가를 요청했을 때만 호출한다.",
       inputSchema: {
         type: "object",
         properties: {
@@ -163,11 +163,11 @@ export function buildTools(betaTool) {
       description: "반복 규칙 하나를 만든다. 규칙은 날짜를 미리 만들지 않고 끝없이 적용되므로, 반복되는 일정은 항상 이 도구를 쓴다. 예: '매달 말일은 월세날' → type monthly_last. '10월 20일 기준 100일마다 기념일' → type every_days, base, interval 100.",
       inputSchema: { type: "object", properties: {
           title: { type: "string", description: "일정 제목. every_days 는 표시할 때 뒤에 '100일' 같은 일수가 자동으로 붙는다" },
-          type: { type: "string", enum: ["weekly", "monthly_day", "monthly_last", "monthly_nth", "yearly", "lunar_yearly", "every_days"], description: "weekly 매주 요일 / monthly_day 매달 ○일 / monthly_last 매달 말일 / monthly_nth 매달 ○번째 요일 / yearly 매년 양력 월일 / lunar_yearly 매년 음력 월일 / every_days 기준일부터 ○일마다" },
+          type: { type: "string", enum: ["weekly", "monthly_day", "monthly_last", "monthly_nth", "yearly", "every_days"], description: "weekly 매주 요일 / monthly_day 매달 ○일 / monthly_last 매달 말일 / monthly_nth 매달 ○번째 요일 / yearly 매년 양력 월일 / every_days 기준일부터 ○일마다" },
           weekday: { type: "integer", description: "0=일 1=월 … 6=토. weekly, monthly_nth 에 필요" },
           nth: { type: "integer", description: "1~5 번째, -1 은 마지막. monthly_nth 에 필요" },
-          day: { type: "integer", description: "일. monthly_day, yearly, lunar_yearly 에 필요" },
-          month: { type: "integer", description: "월 1~12. yearly, lunar_yearly 에 필요" },
+          day: { type: "integer", description: "일. monthly_day, yearly 에 필요" },
+          month: { type: "integer", description: "월 1~12. yearly 에 필요" },
           base: { type: "string", description: "기준일 YYYY-MM-DD. every_days 에 필요" },
           interval: { type: "integer", description: "간격(일). every_days 에 필요" },
           count_base: { type: "boolean", description: "기준일을 1일째로 셀지. 연인 기념일은 true(기본값)" },
@@ -197,11 +197,11 @@ export function buildTools(betaTool) {
       inputSchema: { type: "object", properties: {
           id: { type: "string" },
           title: { type: "string", description: "일정 제목. every_days 는 표시할 때 뒤에 '100일' 같은 일수가 자동으로 붙는다" },
-          type: { type: "string", enum: ["weekly", "monthly_day", "monthly_last", "monthly_nth", "yearly", "lunar_yearly", "every_days"], description: "weekly 매주 요일 / monthly_day 매달 ○일 / monthly_last 매달 말일 / monthly_nth 매달 ○번째 요일 / yearly 매년 양력 월일 / lunar_yearly 매년 음력 월일 / every_days 기준일부터 ○일마다" },
+          type: { type: "string", enum: ["weekly", "monthly_day", "monthly_last", "monthly_nth", "yearly", "every_days"], description: "weekly 매주 요일 / monthly_day 매달 ○일 / monthly_last 매달 말일 / monthly_nth 매달 ○번째 요일 / yearly 매년 양력 월일 / every_days 기준일부터 ○일마다" },
           weekday: { type: "integer", description: "0=일 1=월 … 6=토. weekly, monthly_nth 에 필요" },
           nth: { type: "integer", description: "1~5 번째, -1 은 마지막. monthly_nth 에 필요" },
-          day: { type: "integer", description: "일. monthly_day, yearly, lunar_yearly 에 필요" },
-          month: { type: "integer", description: "월 1~12. yearly, lunar_yearly 에 필요" },
+          day: { type: "integer", description: "일. monthly_day, yearly 에 필요" },
+          month: { type: "integer", description: "월 1~12. yearly 에 필요" },
           base: { type: "string", description: "기준일 YYYY-MM-DD. every_days 에 필요" },
           interval: { type: "integer", description: "간격(일). every_days 에 필요" },
           count_base: { type: "boolean", description: "기준일을 1일째로 셀지. 연인 기념일은 true(기본값)" },
@@ -257,11 +257,19 @@ function systemPrompt() {
     "당신은 한국어 개인 플래너 앱 안에서 일하는 비서입니다. 사용자의 캘린더 일정을 도구로 읽고, 추가하고, 고치고, 지웁니다.",
     `오늘은 ${d} (${wd}요일)이고, 사용자의 시간대는 ${Intl.DateTimeFormat().resolvedOptions().timeZone} 입니다.`,
     "일정을 바꾸는 요청에는 도구를 써서 실제로 반영한 다음, 무엇을 몇 건 반영했는지 한두 문장으로 알려 주세요. 도구를 쓰지 않고 반영했다고 말하지 마세요.",
-    "반복되는 일정(매주, 매달, 매달 말일, 매년, 음력, ○일마다 기념일)은 날짜를 여러 개 넣지 말고 add_rule 로 규칙 하나만 만드세요. 규칙은 끝없이 적용됩니다.",
-    "사용자가 규칙을 보여 달라고 하면 list_rules 로 읽어 제목과 반복 방식을 한 줄씩 알려 주고, 고치거나 지워 달라고 하면 update_rule, delete_rule 을 쓰세요.",
+    "반복되는 일정(매주, 매달, 매달 말일, 매년, ○일마다 기념일)은 날짜를 여러 개 넣지 말고 add_rule 로 규칙 하나만 만드세요. 규칙은 끝없이 적용됩니다.",
+    "앱에는 규칙을 보는 화면이 없습니다. 규칙은 이 대화로만 관리하므로, 사용자가 규칙을 보여 달라고 하면 list_rules 로 읽어 번호를 붙여 제목과 반복 방식을 한 줄씩 빠짐없이 알려 주세요. 고치거나 지워 달라고 하면 update_rule, delete_rule 을 쓰세요.",
+    rulesNote(),
     "날짜가 모호해서 틀린 일정이 들어갈 수 있으면 넣기 전에 한 가지만 물어보세요.",
     "답은 짧은 평문으로 씁니다. 마크다운 기호는 쓰지 않습니다.",
   ].join("\n");
+}
+
+// 저장된 규칙을 매 대화에 알려 줘서, 대화를 새로 열어도 Claude 가 규칙을 알고 있게 한다.
+function rulesNote() {
+  const rules = store.data.rules;
+  if (!rules.length) return "지금 저장된 반복 규칙은 없습니다.";
+  return "지금 저장된 반복 규칙 (정확한 값은 list_rules 로 확인):\n" + rules.slice(0, 100).map((r) => `- ${r.title}: ${describeRule(r)} [id ${r.id}]`).join("\n");
 }
 
 async function send() {

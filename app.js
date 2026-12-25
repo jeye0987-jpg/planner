@@ -332,7 +332,7 @@ function openSheet(date) {
   $("backdrop").hidden = false; $("sheet").hidden = false;
 }
 function closeSheets() {
-  $("backdrop").hidden = true; $("sheet").hidden = true; $("settings").hidden = true; $("picker").hidden = true; $("rules").hidden = true;
+  $("backdrop").hidden = true; $("sheet").hidden = true; $("settings").hidden = true; $("picker").hidden = true;
   sheetDate = null; editId = null;
 }
 function showPane(edit) { $("sheet-list-pane").hidden = edit; $("edit-pane").hidden = !edit; }
@@ -364,7 +364,6 @@ function renderSheet() {
       if (r) { if (r.done[e.date]) delete r.done[e.date]; else r.done[e.date] = true; store.save(); }
       renderSheet(); renderCalendar();
     },
-    onOpen: () => { closeSheets(); openRules(e.ruleId); },
     onDelete: () => { // 이 날 하루만 건너뛴다. 규칙은 남는다
       const r = store.data.rules.find((x) => x.id === e.ruleId);
       if (r) { r.skip.push(e.date); store.save(); }
@@ -444,91 +443,6 @@ $("edit-delete").addEventListener("click", () => {
 $("sheet-close").addEventListener("click", closeSheets);
 $("backdrop").addEventListener("click", closeSheets);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheets(); });
-
-/* ---------- 반복 규칙 ---------- */
-let ruleEditId = null; // null 이면 새 규칙
-function openRules(editId) {
-  $("backdrop").hidden = false; $("rules").hidden = false;
-  if (editId) openRuleEdit(editId); else { showRulePane(false); renderRules(); }
-}
-function showRulePane(edit) { $("rule-list-pane").hidden = edit; $("rule-form").hidden = !edit; }
-function renderRules() {
-  const ul = $("rule-list");
-  ul.textContent = "";
-  if (!store.data.rules.length) {
-    const li = document.createElement("li");
-    li.className = "empty"; li.style.cssText = "background:none;border:0;min-height:0";
-    li.textContent = "아직 반복 규칙이 없습니다. 예: 매달 말일 월세날";
-    ul.append(li);
-  }
-  for (const r of store.data.rules) {
-    const li = document.createElement("li");
-    const row = document.createElement("div"); row.className = "row"; row.style.paddingLeft = "12px";
-    const body = document.createElement("button"); body.type = "button"; body.className = "body";
-    const t = document.createElement("span"); t.className = "title"; t.textContent = r.title;
-    const m = document.createElement("span"); m.className = "meta";
-    m.textContent = describeRule(r) + (r.notify ? " · 알림" : "") + (r.skip.length ? ` · 건너뛴 날 ${r.skip.length}개` : "");
-    body.append(t, m); body.addEventListener("click", () => openRuleEdit(r.id));
-    row.append(body);
-    const x = document.createElement("button"); x.type = "button"; x.className = "swipe-del"; x.textContent = "삭제"; x.setAttribute("aria-label", `${r.title} 규칙 삭제`);
-    x.addEventListener("click", () => { store.removeRule(r.id); renderRules(); renderCalendar(); });
-    li.append(row, x); ul.append(li);
-  }
-}
-function syncRuleFields() {
-  const type = $("rule-type").value;
-  document.querySelectorAll("#rule-form [data-for]").forEach((el) => { el.hidden = !el.dataset.for.split(" ").includes(type); });
-  $("rule-before-wrap").hidden = !$("rule-notify").checked;
-}
-function openRuleEdit(id) {
-  const r = id ? store.data.rules.find((x) => x.id === id) : null;
-  ruleEditId = r ? r.id : null;
-  const now = new Date();
-  $("rule-form-title").textContent = r ? "규칙 수정" : "새 규칙";
-  $("rule-title").value = r?.title || "";
-  $("rule-type").value = r?.type || "monthly_last";
-  $("rule-weekday").value = String(r?.weekday ?? 1);
-  $("rule-nth").value = String(r?.nth ?? 1);
-  $("rule-day").value = r?.day ?? now.getDate();
-  $("rule-month").value = r?.month ?? now.getMonth() + 1;
-  $("rule-base").value = r?.base || today();
-  $("rule-interval").value = r?.interval ?? 100;
-  $("rule-countbase").checked = r ? r.countBase !== false : true;
-  $("rule-anniv").checked = !!r?.anniversary;
-  $("rule-start").value = r?.start || ""; $("rule-end").value = r?.end || "";
-  $("rule-time").value = r?.time || "";
-  $("rule-notify").checked = !!r?.notify;
-  $("rule-before").value = String(r?.notifyMinutesBefore ?? 0);
-  if ($("rule-before").value !== String(r?.notifyMinutesBefore ?? 0)) $("rule-before").value = "0";
-  $("rule-memo").value = r?.memo || "";
-  $("rule-skip-wrap").hidden = !r?.skip.length;
-  $("rule-skip-text").textContent = r?.skip.length ? `건너뛴 날 ${r.skip.length}개: ${r.skip.slice().sort().join(", ")}` : "";
-  $("rule-delete").hidden = !r;
-  $("rule-msg").textContent = "";
-  syncRuleFields(); showRulePane(true);
-}
-$("rule-type").addEventListener("change", syncRuleFields);
-$("rule-notify").addEventListener("change", syncRuleFields);
-$("rule-form").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  const f = {
-    title: $("rule-title").value, type: $("rule-type").value,
-    weekday: +$("rule-weekday").value, nth: +$("rule-nth").value, day: +$("rule-day").value, month: +$("rule-month").value,
-    base: $("rule-base").value, interval: +$("rule-interval").value, countBase: $("rule-countbase").checked, anniversary: $("rule-anniv").checked,
-    start: $("rule-start").value || null, end: $("rule-end").value || null, time: $("rule-time").value || null,
-    notify: $("rule-notify").checked, notifyMinutesBefore: +$("rule-before").value, memo: $("rule-memo").value,
-  };
-  try {
-    if (ruleEditId) store.updateRule(ruleEditId, f); else store.addRule(f);
-    showRulePane(false); renderRules(); renderCalendar();
-  } catch (err) { $("rule-msg").textContent = "저장하지 못했습니다. " + err.message; }
-});
-$("rule-delete").addEventListener("click", () => { if (ruleEditId) store.removeRule(ruleEditId); showRulePane(false); renderRules(); renderCalendar(); });
-$("rule-skip-clear").addEventListener("click", () => { if (ruleEditId) { store.updateRule(ruleEditId, { skip: [] }); openRuleEdit(ruleEditId); renderCalendar(); } });
-$("rule-back").addEventListener("click", () => { showRulePane(false); renderRules(); });
-$("rule-new").addEventListener("click", () => openRuleEdit(null));
-$("rules-close").addEventListener("click", closeSheets);
-$("cal-rules").addEventListener("click", () => openRules());
 
 /* ---------- 끌어서 순서 바꾸기 ---------- */
 // 왼쪽 손잡이를 위아래로 끌면 줄이 따라 움직이고, 놓는 순간 onDone(id 배열)을 부른다.
@@ -660,7 +574,7 @@ if (vv) { vv.addEventListener("resize", syncViewport); vv.addEventListener("scro
 /* ---------- 시작 ---------- */
 initLock(); // 잠금이 켜져 있으면 다른 화면보다 먼저 가린다
 store.load();
-initChat({ store, describeRule, onDataChange: () => { renderCalendar(); renderGoals(); if (!$("rules").hidden) renderRules(); } });
+initChat({ store, describeRule, onDataChange: () => { renderCalendar(); renderGoals(); } });
 showTab("calendar");
 loadHolidays().then(renderCalendar);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) renderCalendar(); });
