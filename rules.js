@@ -77,6 +77,7 @@ export function normRule(r, uid) {
     start: isDate(r.start) ? r.start : null,
     end: isDate(r.end) ? r.end : null,
     time: /^\d{2}:\d{2}$/.test(r.time || "") ? r.time : null,
+    weekend: r.weekend === "before" ? "before" : null,
     notify: !!r.notify,
     notifyMinutesBefore: Number.isFinite(+r.notifyMinutesBefore) ? Math.max(0, Math.round(+r.notifyMinutesBefore)) : 0,
     memo: typeof r.memo === "string" ? r.memo.slice(0, 1000) : "",
@@ -92,6 +93,21 @@ export function normRule(r, uid) {
 /* ---------- 규칙 → 한 달의 날짜 ---------- */
 // year, month(0~11) 안에서 규칙이 해당하는 날을 [{ date, title }] 로 돌려준다.
 export function ruleDatesInMonth(r, year, month) {
+  let out = rawDates(r, year, month);
+  if (r.weekend === "before") {
+    // 토·일에 걸리면 바로 앞 금요일로 당긴다. 다음 달 1~2일이 이 달로 넘어올 수 있어 다음 달도 같이 본다.
+    const pre = `${year}-${pad(month + 1)}-`;
+    out = out.concat(rawDates(r, month === 11 ? year + 1 : year, (month + 1) % 12)).map((x) => {
+      const [y, m, d] = x.date.split("-").map(Number), dow = new Date(y, m - 1, d).getDay();
+      const back = dow === 6 ? 1 : dow === 0 ? 2 : 0;
+      if (!back) return x;
+      const t = new Date(y, m - 1, d - back);
+      return { ...x, date: ymdOf(t.getFullYear(), t.getMonth(), t.getDate()) };
+    }).filter((x) => x.date.startsWith(pre));
+  }
+  return out.filter((x) => (!r.start || x.date >= r.start) && (!r.end || x.date <= r.end) && !r.skip.includes(x.date));
+}
+function rawDates(r, year, month) {
   const last = new Date(year, month + 1, 0).getDate();
   const out = [];
   const push = (d, title) => out.push({ date: ymdOf(year, month, d), title: title || r.title });
@@ -123,7 +139,7 @@ export function ruleDatesInMonth(r, year, month) {
       break;
     }
   }
-  return out.filter((x) => (!r.start || x.date >= r.start) && (!r.end || x.date <= r.end) && !r.skip.includes(x.date));
+  return out;
 }
 
 /* ---------- 사람이 읽는 설명 ---------- */
@@ -139,6 +155,7 @@ export function describeRule(r) {
     case "every_days": s = `${r.base}부터 ${r.interval}일마다${r.anniversary ? " + 주년" : ""}`; break;
     default: s = "";
   }
+  if (r.weekend === "before") s += " (주말이면 앞 평일)";
   if (r.time) s += ` ${r.time}`;
   if (r.start || r.end) s += ` (${r.start || ""}~${r.end || ""})`;
   return s;

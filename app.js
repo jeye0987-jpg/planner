@@ -552,8 +552,19 @@ $("backup-export").addEventListener("click", async () => {
 });
 $("backup-import").addEventListener("click", () => {
   try {
-    store.replace(JSON.parse($("backup-text").value));
-    $("backup-msg").textContent = `불러왔습니다. 일정 ${store.data.events.length}개, 목표 ${store.data.goals.length}개.`;
+    const obj = JSON.parse($("backup-text").value);
+    if (obj && !Array.isArray(obj.events) && Array.isArray(obj.rules)) {
+      // 규칙만 들어 있는 JSON 은 기존 데이터에 더한다. 제목과 종류가 같은 규칙은 다시 넣지 않는다.
+      let added = 0;
+      for (const r of obj.rules) {
+        if (store.data.rules.some((x) => x.title === r.title && x.type === r.type)) continue;
+        store.addRule(r); added++;
+      }
+      $("backup-msg").textContent = `반복 규칙 ${added}개를 추가했습니다. (이미 있던 ${obj.rules.length - added}개는 건너뜀)`;
+    } else {
+      store.replace(obj);
+      $("backup-msg").textContent = `불러왔습니다. 일정 ${store.data.events.length}개, 반복 규칙 ${store.data.rules.length}개, 목표 ${store.data.goals.length}개.`;
+    }
     renderCalendar(); renderGoals();
   } catch (err) {
     $("backup-msg").textContent = "불러오지 못했습니다. 내보낸 JSON 전체를 붙여 넣었는지 확인하세요. (" + err.message + ")";
