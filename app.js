@@ -1,5 +1,6 @@
 // 개인 플래너: 캘린더, 목표, 저장소. 채팅은 chat.js 가 맡는다.
 import { initChat, refreshChat } from "./chat.js";
+import { initLock } from "./lock.js";
 
 const STORE_KEY = "planner.data.v1";
 const $ = (id) => document.getElementById(id);
@@ -511,6 +512,7 @@ function syncViewport() {
 if (vv) { vv.addEventListener("resize", syncViewport); vv.addEventListener("scroll", syncViewport); syncViewport(); }
 
 /* ---------- 시작 ---------- */
+initLock(); // 잠금이 켜져 있으면 다른 화면보다 먼저 가린다
 store.load();
 initChat({ store, onDataChange: () => { renderCalendar(); renderGoals(); } });
 showTab("calendar");

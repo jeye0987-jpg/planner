@@ -168,6 +168,22 @@
     <div class="actions">
       <button type="button" class="danger" id="key-remove">API 키 삭제</button>
     </div>
+    <h3>앱 잠금</h3>
+    <p class="muted" id="lock-status"></p>
+    <form class="add" id="lock-enable-form">
+      <div id="lock-setup" class="add" style="flex:1">
+        <input id="lock-new-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="비상용 비밀번호 (숫자 4~8자리)" autocomplete="off">
+        <button type="submit" class="primary">잠금 켜기</button>
+      </div>
+    </form>
+    <form class="add" id="lock-off-form">
+      <div id="lock-off" class="add" style="flex:1">
+        <input id="lock-off-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="비밀번호 입력 후 끄기" autocomplete="off">
+        <button type="submit" class="danger">잠금 끄기</button>
+      </div>
+    </form>
+    <p class="muted" id="lock-set-msg"></p>
+    <p class="muted">앱을 열 때와 앱을 떠난 지 5분이 지났을 때 잠깁니다. 화면을 가리는 잠금이며, 저장된 일정을 암호화하지는 않습니다.</p>
     <h3>데이터 백업</h3>
     <p class="muted">일정과 목표를 JSON으로 복사하거나, 복사해 둔 JSON을 붙여 넣어 불러옵니다.</p>
     <textarea id="backup-text" rows="4" placeholder="여기에 JSON이 표시됩니다"></textarea>
@@ -176,6 +192,17 @@
       <button type="button" class="ghost" id="backup-import">불러오기</button>
     </div>
     <p class="muted" id="backup-msg"></p>
+  </section>
+
+  <!-- 잠금 화면 -->
+  <section class="lock" id="lock" role="dialog" aria-modal="true" aria-labelledby="lock-title" hidden>
+    <h2 id="lock-title">플래너가 잠겨 있습니다</h2>
+    <button type="button" class="primary" id="lock-bio">Face ID로 열기</button>
+    <form class="add" id="lock-form">
+      <input id="lock-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="비상용 비밀번호" autocomplete="off">
+      <button type="submit" class="ghost">열기</button>
+    </form>
+    <p class="muted" id="lock-msg" aria-live="polite"></p>
   </section>
 </div>
 <script type="module" src="app.js"></script>

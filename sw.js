@@ -1,8 +1,8 @@
 // 오프라인 실행용 서비스 워커.
 // 온라인이면 항상 최신 파일을 받아 캐시를 갱신하고, 오프라인이면 캐시에 있는 마지막 버전을 쓴다.
-const CACHE = "planner-v1";
+const CACHE = "planner-v2";
 const FILES = [
-  "./", "index.html", "styles.css", "app.js", "chat.js", "holidays.json",
+  "./", "index.html", "styles.css", "app.js", "chat.js", "lock.js", "holidays.json",
   "manifest.webmanifest", "vendor/anthropic.js", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png",
 ];
 

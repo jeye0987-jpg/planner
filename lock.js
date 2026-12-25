@@ -1,0 +1,120 @@
+// 앱 잠금. Face ID(패스키)나 비상용 비밀번호로 연다.
+// 화면을 가리는 잠금이며 저장된 일정을 암호화하지는 않는다.
+// 비밀번호는 코드에 넣지 않는다. 기기에서 직접 정하고, 그 기기에 해시로만 저장한다.
+const LOCK_KEY = "planner.lock.v1";
+const RELOCK_MS = 5 * 60 * 1000;
+const $ = (id) => document.getElementById(id);
+const enc = new TextEncoder();
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+
+function read() { try { return JSON.parse(localStorage.getItem(LOCK_KEY)) || null; } catch { return null; } }
+function write(v) { try { v ? localStorage.setItem(LOCK_KEY, JSON.stringify(v)) : localStorage.removeItem(LOCK_KEY); return true; } catch { return false; } }
+
+async function hashPin(pin, salt) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  return b64(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 200000 }, key, 256));
+}
+const canBio = () => !!(window.PublicKeyCredential && navigator.credentials);
+
+async function registerBio() {
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      challenge: rand(32),
+      rp: { name: "개인 플래너" },
+      user: { id: rand(16), name: "planner", displayName: "개인 플래너" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "preferred" },
+      timeout: 60000,
+    },
+  });
+  return b64(cred.rawId);
+}
+async function verifyBio(credId) {
+  await navigator.credentials.get({
+    publicKey: {
+      challenge: rand(32),
+      allowCredentials: [{ type: "public-key", id: unb64(credId), transports: ["internal"] }],
+      userVerification: "required",
+      timeout: 60000,
+    },
+  });
+}
+
+/* ---------- 잠금 화면 ---------- */
+let fails = 0, blockedUntil = 0, hiddenAt = 0;
+function showLock() {
+  const cfg = read();
+  if (!cfg) return;
+  $("lock").hidden = false;
+  $("lock-bio").hidden = !cfg.credId || !canBio();
+  $("lock-msg").textContent = "";
+  $("lock-pin").value = "";
+  if (cfg.credId && canBio()) tryBio(true);
+}
+function unlock() { $("lock").hidden = true; fails = 0; $("lock-pin").value = ""; }
+async function tryBio(silent) {
+  const cfg = read();
+  if (!cfg?.credId) return;
+  try { await verifyBio(cfg.credId); unlock(); }
+  catch { if (!silent) $("lock-msg").textContent = "Face ID로 확인하지 못했습니다. 다시 시도하거나 비밀번호를 입력하세요."; }
+}
+async function tryPin() {
+  const cfg = read(), pin = $("lock-pin").value;
+  if (!cfg || !pin) return;
+  const wait = Math.ceil((blockedUntil - Date.now()) / 1000);
+  if (wait > 0) { $("lock-msg").textContent = `${wait}초 뒤에 다시 입력하세요.`; return; }
+  if (await hashPin(pin, unb64(cfg.salt)) === cfg.pinHash) { unlock(); return; }
+  fails++;
+  $("lock-pin").value = "";
+  if (fails >= 5) { blockedUntil = Date.now() + 30000; fails = 0; $("lock-msg").textContent = "5번 틀렸습니다. 30초 뒤에 다시 입력하세요."; }
+  else $("lock-msg").textContent = "비밀번호가 맞지 않습니다.";
+}
+
+/* ---------- 설정 ---------- */
+function renderSettings(msg = "") {
+  const cfg = read();
+  $("lock-status").textContent = !cfg ? "잠금이 꺼져 있습니다."
+    : cfg.credId ? "잠금이 켜져 있습니다. Face ID 또는 비밀번호로 엽니다." : "잠금이 켜져 있습니다. 비밀번호로 엽니다.";
+  $("lock-setup").hidden = !!cfg;
+  $("lock-off").hidden = !cfg;
+  $("lock-set-msg").textContent = msg;
+}
+async function enable() {
+  const pin = $("lock-new-pin").value.trim();
+  if (!/^\d{4,8}$/.test(pin)) { renderSettings("비상용 비밀번호는 숫자 4~8자리로 입력하세요."); return; }
+  if (!crypto.subtle) { renderSettings("이 브라우저에서는 잠금을 쓸 수 없습니다."); return; }
+  const salt = rand(16);
+  const cfg = { salt: b64(salt), pinHash: await hashPin(pin, salt), credId: null };
+  let note = "잠금을 켰습니다.";
+  if (canBio()) {
+    try { cfg.credId = await registerBio(); }
+    catch { note = "Face ID 등록을 마치지 못해 비밀번호로만 잠급니다. 잠금을 껐다 켜면 다시 등록할 수 있습니다."; }
+  } else note = "이 기기는 Face ID 같은 생체 인증을 지원하지 않아 비밀번호로만 잠급니다.";
+  if (!write(cfg)) { renderSettings("이 브라우저에서는 잠금 설정을 저장할 수 없습니다."); return; }
+  $("lock-new-pin").value = "";
+  renderSettings(note);
+}
+async function disable() {
+  const cfg = read(), pin = $("lock-off-pin").value;
+  if (!cfg) return;
+  if (await hashPin(pin, unb64(cfg.salt)) !== cfg.pinHash) { renderSettings("비밀번호가 맞지 않아 잠금을 끄지 못했습니다."); return; }
+  write(null);
+  $("lock-off-pin").value = "";
+  renderSettings("잠금을 껐습니다.");
+}
+
+export function initLock() {
+  $("lock-bio").addEventListener("click", () => tryBio(false));
+  $("lock-form").addEventListener("submit", (e) => { e.preventDefault(); tryPin(); });
+  $("lock-enable-form").addEventListener("submit", (e) => { e.preventDefault(); enable(); });
+  $("lock-off-form").addEventListener("submit", (e) => { e.preventDefault(); disable(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (read() && hiddenAt && Date.now() - hiddenAt > RELOCK_MS && $("lock").hidden) showLock();
+  });
+  renderSettings();
+  showLock();
+}
+export { renderSettings as refreshLockSettings };
