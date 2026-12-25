@@ -336,8 +336,7 @@ function showPane(edit) { $("sheet-list-pane").hidden = edit; $("edit-pane").hid
 function metaOf(e) {
   const parts = [e.time || "할 일"];
   if (e.notify) parts.push(e.notifyMinutesBefore ? `알림 ${beforeText(e.notifyMinutesBefore)}` : "알림 정시");
-  if (e.isRule) parts.push(`반복: ${e.ruleText}`);
-  if (e.source === "claude") parts.push("Claude가 추가");
+  if (e.source === "claude" && !e.isRule) parts.push("Claude가 추가");
   return parts.join(" · ");
 }
 function beforeText(min) { return min >= 1440 ? `${Math.round(min / 1440)}일 전` : min >= 60 ? `${Math.round(min / 60)}시간 전` : `${min}분 전`; }
