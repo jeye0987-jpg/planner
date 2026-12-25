@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>개인 플래너</title>
 <meta name="claude:search" content="한 달 달력과 할 일을 함께 보는 개인 플래너. 날짜를 눌러 일정을 추가하고, 좌우로 밀어 달을 넘기며, 한 달 목표와 올해 목표를 적는다. 어두운 배경의 모바일 캘린더 앱 형태이며 대한민국 공휴일과 기념일이 표시된다.">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#17181b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -51,7 +51,7 @@
   <!-- 캘린더 -->
   <section class="view" id="view-calendar">
     <header class="topbar">
-      <h1 id="cal-title"></h1>
+      <h1><button type="button" id="cal-title-btn" aria-haspopup="dialog" aria-label="달 선택"><span id="cal-title"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></h1>
       <button type="button" class="ghost" id="cal-today">오늘</button>
     </header>
     <div class="weekdays" aria-hidden="true">
@@ -143,6 +143,19 @@
         <button type="submit" class="primary">저장</button>
       </div>
     </form>
+  </section>
+
+  <!-- 달 선택 -->
+  <section class="sheet" id="picker" role="dialog" aria-modal="true" aria-label="달 선택" hidden>
+    <div class="sheet-head">
+      <div class="stepper">
+        <button type="button" id="picker-prev" aria-label="이전 해">‹</button>
+        <span id="picker-year"></span>
+        <button type="button" id="picker-next" aria-label="다음 해">›</button>
+      </div>
+      <button type="button" class="ghost" id="picker-close">닫기</button>
+    </div>
+    <div class="picker-grid" id="picker-grid"></div>
   </section>
 
   <!-- 채팅 설정 -->

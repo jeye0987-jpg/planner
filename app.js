@@ -192,10 +192,14 @@ function renderMonth(el, first) {
   }
 }
 
+function setTitle(offset = 0) {
+  const d = new Date(cur.getFullYear(), cur.getMonth() + offset, 1);
+  $("cal-title").textContent = d.getFullYear() === new Date().getFullYear() ? `${d.getMonth() + 1}월` : `${d.getFullYear()}년 ${d.getMonth() + 1}월`;
+}
 export function renderCalendar() {
   const y = cur.getFullYear(), m = cur.getMonth();
-  $("cal-title").textContent = y === new Date().getFullYear() ? `${m + 1}월` : `${y}년 ${m + 1}월`;
-  [-1, 0, 1].forEach((o, i) => renderMonth($("month-" + i), new Date(y, m + o, 1)));
+  setTitle();
+  [...monthsEl.children].forEach((el, i) => renderMonth(el, new Date(y, m + i - 1, 1)));
   centerMonths();
 }
 function centerMonths() {
@@ -204,17 +208,30 @@ function centerMonths() {
   monthsEl.scrollLeft = monthsEl.clientWidth;
   monthsEl.style.scrollBehavior = prev;
 }
-function shiftMonth(n) { cur = new Date(cur.getFullYear(), cur.getMonth() + n, 1); renderCalendar(); }
+// 한 달 넘길 때는 세 칸을 다시 그리지 않고, 밀려난 칸 하나만 반대편으로 옮겨 새 달을 그린다.
+function shiftMonth(n) {
+  cur = new Date(cur.getFullYear(), cur.getMonth() + n, 1);
+  const y = cur.getFullYear(), m = cur.getMonth(), ps = [...monthsEl.children];
+  if (n === 1) { monthsEl.append(ps[0]); renderMonth(ps[0], new Date(y, m + 1, 1)); }
+  else if (n === -1) { monthsEl.prepend(ps[2]); renderMonth(ps[2], new Date(y, m - 1, 1)); }
+  else { renderCalendar(); return; }
+  setTitle();
+  centerMonths();
+}
 
 let scrollTimer = null;
 monthsEl.addEventListener("scroll", () => {
+  const w = monthsEl.clientWidth;
+  if (!w) return;
+  const x = monthsEl.scrollLeft, idx = Math.round(x / w);
   clearTimeout(scrollTimer);
+  setTitle(idx - 1); // 넘기는 도중에도 제목이 먼저 바뀐다
+  if (idx === 1) return;
+  if (Math.abs(x - idx * w) < 1) { shiftMonth(idx - 1); return; } // 다 넘어갔으면 기다리지 않는다
   scrollTimer = setTimeout(() => {
-    const w = monthsEl.clientWidth;
-    if (!w) return;
-    const idx = Math.round(monthsEl.scrollLeft / w);
-    if (idx !== 1) shiftMonth(idx - 1);
-  }, 90);
+    const i = Math.round(monthsEl.scrollLeft / monthsEl.clientWidth);
+    if (i !== 1) shiftMonth(i - 1);
+  }, 40);
 });
 monthsEl.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft") slide(-1);
@@ -225,6 +242,32 @@ monthsEl.addEventListener("click", (e) => {
   const day = e.target.closest(".day");
   if (day) openSheet(day.dataset.date);
 });
+let pickYear = cur.getFullYear();
+function renderPicker() {
+  $("picker-year").textContent = `${pickYear}년`;
+  const grid = $("picker-grid"), now = new Date();
+  grid.textContent = "";
+  for (let m = 0; m < 12; m++) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = `${m + 1}월`; b.dataset.month = m;
+    if (pickYear === cur.getFullYear() && m === cur.getMonth()) b.setAttribute("aria-current", "true");
+    if (pickYear === now.getFullYear() && m === now.getMonth()) b.classList.add("now");
+    grid.append(b);
+  }
+}
+$("cal-title-btn").addEventListener("click", () => {
+  pickYear = cur.getFullYear(); renderPicker();
+  $("backdrop").hidden = false; $("picker").hidden = false;
+});
+$("picker-prev").addEventListener("click", () => { pickYear--; renderPicker(); });
+$("picker-next").addEventListener("click", () => { pickYear++; renderPicker(); });
+$("picker-grid").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-month]");
+  if (!b) return;
+  cur = new Date(pickYear, +b.dataset.month, 1);
+  closeSheets(); renderCalendar();
+});
+$("picker-close").addEventListener("click", () => closeSheets());
 $("cal-today").addEventListener("click", () => { const n = new Date(); cur = new Date(n.getFullYear(), n.getMonth(), 1); renderCalendar(); });
 window.addEventListener("resize", centerMonths);
 
@@ -241,7 +284,7 @@ function openSheet(date) {
   $("backdrop").hidden = false; $("sheet").hidden = false;
 }
 function closeSheets() {
-  $("backdrop").hidden = true; $("sheet").hidden = true; $("settings").hidden = true;
+  $("backdrop").hidden = true; $("sheet").hidden = true; $("settings").hidden = true; $("picker").hidden = true;
   sheetDate = null; editId = null;
 }
 function showPane(edit) { $("sheet-list-pane").hidden = edit; $("edit-pane").hidden = !edit; }
@@ -269,33 +312,36 @@ function renderSheet() {
     id: e.id, title: e.title, meta: metaOf(e), done: e.done,
     onToggle: () => { store.updateEvent(e.id, { done: !e.done }); renderSheet(); renderCalendar(); },
     onOpen: () => openEdit(e.id),
+    onDelete: () => { store.removeEvent(e.id); renderSheet(); renderCalendar(); },
   }));
 }
 function itemRow({ id, title, meta, done, onToggle, onOpen, onDelete }) {
   const li = document.createElement("li");
   if (done) li.classList.add("done");
   li.dataset.id = id;
+  const row = document.createElement("div");
+  row.className = "row";
   const grip = document.createElement("button");
   grip.type = "button"; grip.className = "grip"; grip.setAttribute("aria-label", `${title} 순서 바꾸기. 위아래로 끌거나 화살표 키를 누르세요`);
   for (let i = 0; i < 6; i++) grip.append(document.createElement("i"));
-  li.append(grip);
   const body = document.createElement(onOpen ? "button" : "div");
   if (onOpen) { body.type = "button"; body.addEventListener("click", onOpen); }
   body.className = "body";
   const t = document.createElement("span"); t.className = "title"; t.textContent = title;
   body.append(t);
   if (meta) { const s = document.createElement("span"); s.className = "meta"; s.textContent = meta; body.append(s); }
-  li.append(body);
-  if (onDelete) {
-    const x = document.createElement("button");
-    x.type = "button"; x.className = "del"; x.textContent = "✕"; x.setAttribute("aria-label", `${title} 삭제`);
-    x.addEventListener("click", onDelete); li.append(x);
-  }
   const c = document.createElement("button");
   c.type = "button"; c.className = "check"; c.setAttribute("aria-label", `${title}, ${done ? "완료됨" : "완료 표시"}`);
   c.append(document.createElement("i"));
   c.addEventListener("click", onToggle);
-  li.append(c);
+  row.append(grip, body, c);
+  li.append(row);
+  if (onDelete) { // 줄을 왼쪽으로 밀면 나타나는 삭제 버튼
+    const x = document.createElement("button");
+    x.type = "button"; x.className = "swipe-del"; x.textContent = "삭제"; x.setAttribute("aria-label", `${title} 삭제`);
+    x.addEventListener("click", onDelete);
+    li.append(x);
+  }
   return li;
 }
 $("sheet-form").addEventListener("submit", (ev) => {
@@ -453,6 +499,16 @@ $("backup-import").addEventListener("click", () => {
   }
 });
 $("settings-close").addEventListener("click", closeSheets);
+
+/* ---------- 화면 고정과 키보드 ---------- */
+// 시트를 보이는 영역의 가운데에 두기 위해, 키보드가 올라오면 줄어든 높이를 CSS 변수로 넘긴다.
+const vv = window.visualViewport;
+function syncViewport() {
+  if (!vv) return;
+  document.documentElement.style.setProperty("--vv-h", vv.height + "px");
+  document.documentElement.style.setProperty("--vv-top", vv.offsetTop + "px");
+}
+if (vv) { vv.addEventListener("resize", syncViewport); vv.addEventListener("scroll", syncViewport); syncViewport(); }
 
 /* ---------- 시작 ---------- */
 store.load();
