@@ -71,22 +71,22 @@ h3 { font-size: 15px; font-weight: 700; margin-top: 20px; }
 }
 .day {
   min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: stretch; gap: 2px;
-  padding: 6px 1px 2px; border-top: 1px solid var(--line); text-align: center;
+  padding: 3px 1px 1px; border-top: 1px solid var(--line); text-align: center; gap: 1px;
 }
-.day .num { align-self: center; width: 26px; height: 26px; line-height: 26px; border-radius: 50%; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.day .num { flex: 0 0 auto; align-self: center; width: 22px; height: 22px; line-height: 22px; border-radius: 50%; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .day.out .num { color: #4a4d54; }
 .day.sat .num { color: var(--sat); } .day.sun .num, .day.hol .num { color: var(--sun); }
 .day.out.sat .num, .day.out.sun .num, .day.out.hol .num { opacity: .45; }
 .day.today .num { background: var(--accent); color: #fff; }
-.day .tag { font-size: 10px; line-height: 1.2; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.day .tag { flex: 0 0 auto; font-size: 9px; line-height: 1.15; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: clip; }
 .day .tag.hol { color: var(--sun); }
 .day.out .tag { opacity: .5; }
 .chip {
-  font-size: 11px; line-height: 1.5; text-align: left; white-space: nowrap; overflow: hidden;
-  background: var(--chip); border-left: 3px solid var(--chip-bar); border-radius: 4px; padding: 0 3px; color: #dbe7f7;
+  flex: 0 0 auto; font-size: 9.5px; line-height: 1.35; text-align: left; white-space: nowrap; overflow: hidden;
+  background: var(--chip); border-left: 2px solid var(--chip-bar); border-radius: 3px; padding: 0 2px; color: #dbe7f7;
 }
 .chip.done { opacity: .35; text-decoration: line-through; -webkit-text-decoration-style: double; text-decoration-style: double; }
-.more { font-size: 10px; color: var(--muted); }
+.more { flex: 0 0 auto; font-size: 9px; line-height: 1.1; color: var(--muted); }
 
 /* 메뉴 */
 .tabs {

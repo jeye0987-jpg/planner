@@ -199,7 +199,7 @@ function renderMonth(el, first) {
   const days = new Date(y, m + 1, 0).getDate();
   const cells = Math.ceil((lead + days) / 7) * 7;
   const t = today();
-  const maxChips = cells > 35 ? 2 : 3;
+  const maxChips = 4; // 한 칸에 보이는 일정 수. 더 있으면 아래에 +n 으로 알린다
   for (let i = 0; i < cells; i++) {
     const d = new Date(y, m, 1 - lead + i);
     const key = ymd(d);
@@ -223,16 +223,15 @@ function renderMonth(el, first) {
       btn.append(tag);
     }
     const evs = store.eventsOn(key);
-    const room = mark ? maxChips - 1 : maxChips;
-    evs.slice(0, evs.length > room ? room - 1 : room).forEach((e) => {
+    evs.slice(0, maxChips).forEach((e) => {
       const c = document.createElement("span");
       c.className = "chip" + (e.done ? " done" : "");
       c.textContent = e.title;
       btn.append(c);
     });
-    if (evs.length > room) {
+    if (evs.length > maxChips) {
       const more = document.createElement("span");
-      more.className = "more"; more.textContent = `+${evs.length - (room - 1)}`;
+      more.className = "more"; more.textContent = `+${evs.length - maxChips}`;
       btn.append(more);
     }
     btn.setAttribute("aria-label", `${d.getMonth() + 1}월 ${d.getDate()}일${mark ? ", " + mark.names.join(", ") : ""}${evs.length ? `, 일정 ${evs.length}개` : ""}`);
