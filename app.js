@@ -1,6 +1,7 @@
 // 개인 플래너: 캘린더, 목표, 저장소. 채팅은 chat.js 가 맡는다.
 import { initChat, refreshChat } from "./chat.js";
 import { initLock } from "./lock.js";
+import { normRule, ruleDatesInMonth, describeRule, lunarToSolar } from "./rules.js";
 
 const STORE_KEY = "planner.data.v1";
 const $ = (id) => document.getElementById(id);
@@ -13,7 +14,8 @@ const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
 
 /* ---------- 저장소 ---------- */
 export const store = {
-  data: { schema: 1, updatedAt: null, events: [], goals: [] },
+  data: { schema: 1, updatedAt: null, events: [], rules: [], goals: [] },
+  _occ: new Map(), // 달별 반복 일정 계산 결과. 저장할 때마다 비운다
   load() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
@@ -22,10 +24,12 @@ export const store = {
   },
   replace(obj, save = true) {
     if (!obj || !Array.isArray(obj.events)) throw new Error("events 배열이 없습니다");
-    this.data = { schema: 1, updatedAt: obj.updatedAt || null, events: obj.events.map(normEvent).filter(Boolean), goals: (obj.goals || []).filter((g) => g && g.text) };
+    this.data = { schema: 1, updatedAt: obj.updatedAt || null, events: obj.events.map(normEvent).filter(Boolean), rules: (obj.rules || []).map((r) => normRule(r, uid)).filter(Boolean), goals: (obj.goals || []).filter((g) => g && g.text) };
+    this._occ.clear();
     if (save) this.save();
   },
   save() {
+    this._occ.clear();
     this.data.updatedAt = new Date().toISOString();
     try { localStorage.setItem(STORE_KEY, JSON.stringify(this.data)); } catch { /* 저장 실패는 화면 동작을 막지 않는다 */ }
   },
@@ -47,13 +51,51 @@ export const store = {
     if (this.data.events.length !== n) { this.save(); return true; }
     return false;
   },
+  addRule(fields) {
+    const r = normRule({ ...fields, id: uid(), createdAt: new Date().toISOString() }, uid);
+    if (!r) throw new Error("규칙의 제목, 종류, 종류에 맞는 값이 필요합니다");
+    this.data.rules.push(r); this.save(); return r;
+  },
+  updateRule(id, fields) {
+    const i = this.data.rules.findIndex((r) => r.id === id);
+    if (i < 0) return null;
+    const r = normRule({ ...this.data.rules[i], ...fields, id, updatedAt: new Date().toISOString() }, uid);
+    if (!r) throw new Error("규칙의 제목, 종류, 종류에 맞는 값이 필요합니다");
+    this.data.rules[i] = r; this.save(); return r;
+  },
+  removeRule(id) {
+    const n = this.data.rules.length;
+    this.data.rules = this.data.rules.filter((r) => r.id !== id);
+    if (this.data.rules.length !== n) { this.save(); return true; }
+    return false;
+  },
+  // 그 달에 해당하는 반복 일정을 날짜별로 묶어 돌려준다.
+  ruleItems(year, month) {
+    const key = `${year}-${month}`;
+    if (this._occ.has(key)) return this._occ.get(key);
+    const byDate = new Map();
+    for (const r of this.data.rules) for (const o of ruleDatesInMonth(r, year, month)) {
+      if (!byDate.has(o.date)) byDate.set(o.date, []);
+      byDate.get(o.date).push({
+        id: `r:${r.id}:${o.date}`, ruleId: r.id, isRule: true, ruleText: describeRule(r), title: o.title, date: o.date, time: r.time,
+        done: !!r.done[o.date], order: r.order, notify: r.notify, notifyMinutesBefore: r.notifyMinutesBefore, source: r.source, createdAt: r.createdAt,
+      });
+    }
+    this._occ.set(key, byDate);
+    return byDate;
+  },
+  // 하루의 일정: 직접 넣은 일정과 반복 규칙에서 계산된 일정을 합친다.
   eventsOn(date) {
-    return this.data.events.filter((e) => e.date === date)
+    const [y, m] = date.split("-").map(Number);
+    return this.data.events.filter((e) => e.date === date).concat(this.ruleItems(y, m - 1).get(date) || [])
       .sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || (a.time || "99:99").localeCompare(b.time || "99:99") || a.createdAt.localeCompare(b.createdAt));
   },
   // 하루 안의 순서를 화면에 보이는 id 순서대로 저장한다.
   reorderEvents(ids) {
-    ids.forEach((id, i) => { const e = this.data.events.find((x) => x.id === id); if (e) e.order = i; });
+    ids.forEach((id, i) => {
+      const e = id.startsWith("r:") ? this.data.rules.find((x) => x.id === id.split(":")[1]) : this.data.events.find((x) => x.id === id);
+      if (e) e.order = i;
+    });
     this.save();
   },
 };
@@ -100,7 +142,12 @@ export function yearMarks(year) {
       if ((f.from && year < f.from) || (f.until && year > f.until)) continue;
       groups.push({ days: [`${year}-${f.md}`], name: f.name, rule: f.sub });
     }
-    const lunar = HOL.lunar[year];
+    // 표에 없는 해의 설날·부처님오신날·추석은 음력 달력으로 계산한다.
+    let lunar = HOL.lunar[year];
+    if (!lunar) {
+      const s = lunarToSolar(year, 1, 1)[0], b = lunarToSolar(year, 4, 8)[0], c = lunarToSolar(year, 8, 15)[0];
+      if (s && b && c) lunar = { seollal: s, buddha: b, chuseok: c };
+    }
     if (lunar) {
       const three = (mid, names) => [-1, 0, 1].map((o) => ymd(addDays(parse(mid), o))).map((d, i) => ({ d, n: names[i] }));
       const s = three(lunar.seollal, ["설날 연휴", "설날", "설날 연휴"]);
@@ -285,13 +332,14 @@ function openSheet(date) {
   $("backdrop").hidden = false; $("sheet").hidden = false;
 }
 function closeSheets() {
-  $("backdrop").hidden = true; $("sheet").hidden = true; $("settings").hidden = true; $("picker").hidden = true;
+  $("backdrop").hidden = true; $("sheet").hidden = true; $("settings").hidden = true; $("picker").hidden = true; $("rules").hidden = true;
   sheetDate = null; editId = null;
 }
 function showPane(edit) { $("sheet-list-pane").hidden = edit; $("edit-pane").hidden = !edit; }
 function metaOf(e) {
   const parts = [e.time || "할 일"];
   if (e.notify) parts.push(e.notifyMinutesBefore ? `알림 ${beforeText(e.notifyMinutesBefore)}` : "알림 정시");
+  if (e.isRule) parts.push(`반복: ${e.ruleText}`);
   if (e.source === "claude") parts.push("Claude가 추가");
   return parts.join(" · ");
 }
@@ -309,7 +357,20 @@ function renderSheet() {
     p.textContent = "아직 일정이 없습니다.";
     ul.append(p);
   }
-  for (const e of evs) ul.append(itemRow({
+  for (const e of evs) ul.append(itemRow(e.isRule ? {
+    id: e.id, title: e.title, meta: metaOf(e), done: e.done,
+    onToggle: () => { // 반복 일정의 완료는 날짜마다 따로 기록한다
+      const r = store.data.rules.find((x) => x.id === e.ruleId);
+      if (r) { if (r.done[e.date]) delete r.done[e.date]; else r.done[e.date] = true; store.save(); }
+      renderSheet(); renderCalendar();
+    },
+    onOpen: () => { closeSheets(); openRules(e.ruleId); },
+    onDelete: () => { // 이 날 하루만 건너뛴다. 규칙은 남는다
+      const r = store.data.rules.find((x) => x.id === e.ruleId);
+      if (r) { r.skip.push(e.date); store.save(); }
+      renderSheet(); renderCalendar();
+    },
+  } : {
     id: e.id, title: e.title, meta: metaOf(e), done: e.done,
     onToggle: () => { store.updateEvent(e.id, { done: !e.done }); renderSheet(); renderCalendar(); },
     onOpen: () => openEdit(e.id),
@@ -383,6 +444,91 @@ $("edit-delete").addEventListener("click", () => {
 $("sheet-close").addEventListener("click", closeSheets);
 $("backdrop").addEventListener("click", closeSheets);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheets(); });
+
+/* ---------- 반복 규칙 ---------- */
+let ruleEditId = null; // null 이면 새 규칙
+function openRules(editId) {
+  $("backdrop").hidden = false; $("rules").hidden = false;
+  if (editId) openRuleEdit(editId); else { showRulePane(false); renderRules(); }
+}
+function showRulePane(edit) { $("rule-list-pane").hidden = edit; $("rule-form").hidden = !edit; }
+function renderRules() {
+  const ul = $("rule-list");
+  ul.textContent = "";
+  if (!store.data.rules.length) {
+    const li = document.createElement("li");
+    li.className = "empty"; li.style.cssText = "background:none;border:0;min-height:0";
+    li.textContent = "아직 반복 규칙이 없습니다. 예: 매달 말일 월세날";
+    ul.append(li);
+  }
+  for (const r of store.data.rules) {
+    const li = document.createElement("li");
+    const row = document.createElement("div"); row.className = "row"; row.style.paddingLeft = "12px";
+    const body = document.createElement("button"); body.type = "button"; body.className = "body";
+    const t = document.createElement("span"); t.className = "title"; t.textContent = r.title;
+    const m = document.createElement("span"); m.className = "meta";
+    m.textContent = describeRule(r) + (r.notify ? " · 알림" : "") + (r.skip.length ? ` · 건너뛴 날 ${r.skip.length}개` : "");
+    body.append(t, m); body.addEventListener("click", () => openRuleEdit(r.id));
+    row.append(body);
+    const x = document.createElement("button"); x.type = "button"; x.className = "swipe-del"; x.textContent = "삭제"; x.setAttribute("aria-label", `${r.title} 규칙 삭제`);
+    x.addEventListener("click", () => { store.removeRule(r.id); renderRules(); renderCalendar(); });
+    li.append(row, x); ul.append(li);
+  }
+}
+function syncRuleFields() {
+  const type = $("rule-type").value;
+  document.querySelectorAll("#rule-form [data-for]").forEach((el) => { el.hidden = !el.dataset.for.split(" ").includes(type); });
+  $("rule-before-wrap").hidden = !$("rule-notify").checked;
+}
+function openRuleEdit(id) {
+  const r = id ? store.data.rules.find((x) => x.id === id) : null;
+  ruleEditId = r ? r.id : null;
+  const now = new Date();
+  $("rule-form-title").textContent = r ? "규칙 수정" : "새 규칙";
+  $("rule-title").value = r?.title || "";
+  $("rule-type").value = r?.type || "monthly_last";
+  $("rule-weekday").value = String(r?.weekday ?? 1);
+  $("rule-nth").value = String(r?.nth ?? 1);
+  $("rule-day").value = r?.day ?? now.getDate();
+  $("rule-month").value = r?.month ?? now.getMonth() + 1;
+  $("rule-base").value = r?.base || today();
+  $("rule-interval").value = r?.interval ?? 100;
+  $("rule-countbase").checked = r ? r.countBase !== false : true;
+  $("rule-anniv").checked = !!r?.anniversary;
+  $("rule-start").value = r?.start || ""; $("rule-end").value = r?.end || "";
+  $("rule-time").value = r?.time || "";
+  $("rule-notify").checked = !!r?.notify;
+  $("rule-before").value = String(r?.notifyMinutesBefore ?? 0);
+  if ($("rule-before").value !== String(r?.notifyMinutesBefore ?? 0)) $("rule-before").value = "0";
+  $("rule-memo").value = r?.memo || "";
+  $("rule-skip-wrap").hidden = !r?.skip.length;
+  $("rule-skip-text").textContent = r?.skip.length ? `건너뛴 날 ${r.skip.length}개: ${r.skip.slice().sort().join(", ")}` : "";
+  $("rule-delete").hidden = !r;
+  $("rule-msg").textContent = "";
+  syncRuleFields(); showRulePane(true);
+}
+$("rule-type").addEventListener("change", syncRuleFields);
+$("rule-notify").addEventListener("change", syncRuleFields);
+$("rule-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const f = {
+    title: $("rule-title").value, type: $("rule-type").value,
+    weekday: +$("rule-weekday").value, nth: +$("rule-nth").value, day: +$("rule-day").value, month: +$("rule-month").value,
+    base: $("rule-base").value, interval: +$("rule-interval").value, countBase: $("rule-countbase").checked, anniversary: $("rule-anniv").checked,
+    start: $("rule-start").value || null, end: $("rule-end").value || null, time: $("rule-time").value || null,
+    notify: $("rule-notify").checked, notifyMinutesBefore: +$("rule-before").value, memo: $("rule-memo").value,
+  };
+  try {
+    if (ruleEditId) store.updateRule(ruleEditId, f); else store.addRule(f);
+    showRulePane(false); renderRules(); renderCalendar();
+  } catch (err) { $("rule-msg").textContent = "저장하지 못했습니다. " + err.message; }
+});
+$("rule-delete").addEventListener("click", () => { if (ruleEditId) store.removeRule(ruleEditId); showRulePane(false); renderRules(); renderCalendar(); });
+$("rule-skip-clear").addEventListener("click", () => { if (ruleEditId) { store.updateRule(ruleEditId, { skip: [] }); openRuleEdit(ruleEditId); renderCalendar(); } });
+$("rule-back").addEventListener("click", () => { showRulePane(false); renderRules(); });
+$("rule-new").addEventListener("click", () => openRuleEdit(null));
+$("rules-close").addEventListener("click", closeSheets);
+$("cal-rules").addEventListener("click", () => openRules());
 
 /* ---------- 끌어서 순서 바꾸기 ---------- */
 // 왼쪽 손잡이를 위아래로 끌면 줄이 따라 움직이고, 놓는 순간 onDone(id 배열)을 부른다.
@@ -514,7 +660,7 @@ if (vv) { vv.addEventListener("resize", syncViewport); vv.addEventListener("scro
 /* ---------- 시작 ---------- */
 initLock(); // 잠금이 켜져 있으면 다른 화면보다 먼저 가린다
 store.load();
-initChat({ store, onDataChange: () => { renderCalendar(); renderGoals(); } });
+initChat({ store, describeRule, onDataChange: () => { renderCalendar(); renderGoals(); if (!$("rules").hidden) renderRules(); } });
 showTab("calendar");
 loadHolidays().then(renderCalendar);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) renderCalendar(); });

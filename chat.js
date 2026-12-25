@@ -4,13 +4,13 @@ const KEY_STORE = "planner.apiKey";
 const MODEL = "claude-opus-5-6";
 const $ = (id) => document.getElementById(id);
 
-let store, onDataChange, sdk = null, busy = false;
+let store, onDataChange, describeRule, sdk = null, busy = false;
 const history = []; // { role, content } 텍스트만 보관한다
 
 const getKey = () => { try { return localStorage.getItem(KEY_STORE) || ""; } catch { return ""; } };
 
 export function initChat(opts) {
-  store = opts.store; onDataChange = opts.onDataChange;
+  store = opts.store; onDataChange = opts.onDataChange; describeRule = opts.describeRule;
   window.addEventListener("online", refreshChat);
   window.addEventListener("offline", refreshChat);
   $("key-form").addEventListener("submit", (e) => {
@@ -62,11 +62,11 @@ const isDate = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && 
 const shiftDate = (s, n) => { const [y, m, d] = s.split("-").map(Number); const t = new Date(y, m - 1, d + n); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
 const brief = (e) => ({ id: e.id, title: e.title, date: e.date, time: e.time, done: e.done, notify: e.notify, notifyMinutesBefore: e.notifyMinutesBefore });
 
-function buildTools(betaTool) {
+export function buildTools(betaTool) {
   return [
     betaTool({
       name: "add_events",
-      description: "플래너에 일정을 추가한다. 반복 일정은 repeat 로 한 번에 넣는다 (매주: every_days 7, 100일 단위 기념일: every_days 100). 사용자가 일정 추가를 요청했을 때만 호출한다.",
+      description: "플래너에 날짜가 정해진 일정을 추가한다. 반복되는 일정(매주, 매달, 매년, 음력, ○일마다)은 이 도구로 날짜를 여러 개 넣지 말고 add_rule 로 규칙 하나를 만든다. 사용자가 일정 추가를 요청했을 때만 호출한다.",
       inputSchema: {
         type: "object",
         properties: {
@@ -81,14 +81,6 @@ function buildTools(betaTool) {
                 notify: { type: "boolean", description: "알림을 받을지 여부" },
                 notify_minutes_before: { type: "integer", description: "몇 분 전에 알릴지. 정시는 0" },
                 memo: { type: "string" },
-                repeat: {
-                  type: "object",
-                  properties: {
-                    every_days: { type: "integer", description: "반복 간격(일)" },
-                    count: { type: "integer", description: "첫 날짜를 포함한 총 횟수, 최대 200" },
-                  },
-                  required: ["every_days", "count"],
-                },
               },
               required: ["title", "date"],
             },
@@ -101,15 +93,11 @@ function buildTools(betaTool) {
         const made = [];
         for (const ev of list) {
           if (!ev || typeof ev.title !== "string" || !isDate(ev.date)) throw new Error("각 일정에는 title 과 date(YYYY-MM-DD)가 필요합니다");
-          const every = Math.max(1, Math.round(+ev.repeat?.every_days || 1));
-          const count = ev.repeat ? Math.min(200, Math.max(1, Math.round(+ev.repeat.count || 1))) : 1;
-          for (let i = 0; i < count; i++) {
-            made.push(store.addEvent({
-              title: ev.title, date: shiftDate(ev.date, every * i), time: ev.time || null,
-              notify: !!ev.notify, notifyMinutesBefore: ev.notify_minutes_before || 0, memo: ev.memo || "", source: "claude",
-            }));
-            if (made.length > 400) throw new Error("한 번에 400개까지만 추가할 수 있습니다");
-          }
+          made.push(store.addEvent({
+            title: ev.title, date: ev.date, time: ev.time || null,
+            notify: !!ev.notify, notifyMinutesBefore: ev.notify_minutes_before || 0, memo: ev.memo || "", source: "claude",
+          }));
+          if (made.length > 100) throw new Error("한 번에 100개까지만 추가할 수 있습니다. 반복 일정이면 add_rule 을 쓰세요");
         }
         onDataChange();
         return JSON.stringify({ added: made.length, first: made[0] && brief(made[0]), last: made.length > 1 ? brief(made[made.length - 1]) : undefined });
@@ -117,7 +105,7 @@ function buildTools(betaTool) {
     }),
     betaTool({
       name: "list_events",
-      description: "기간 안의 일정을 날짜순으로 읽는다. 수정이나 삭제 전에 대상의 id 를 확인할 때도 쓴다.",
+      description: "기간 안의 일정을 날짜순으로 읽는다. 반복 규칙에서 나온 일정도 포함되며 그런 일정의 id 는 'r:' 로 시작한다(고치려면 update_rule). 수정이나 삭제 전에 대상의 id 를 확인할 때도 쓴다. 기간은 한 번에 1년 이내로 한다.",
       inputSchema: {
         type: "object",
         properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD" } },
@@ -125,7 +113,9 @@ function buildTools(betaTool) {
       },
       run: async (input) => {
         if (!isDate(input?.from) || !isDate(input?.to)) throw new Error("from 과 to 는 YYYY-MM-DD 형식이어야 합니다");
-        const rows = store.data.events.filter((e) => e.date >= input.from && e.date <= input.to)
+        const rows = [];
+        for (let d = input.from; d <= input.to && rows.length < 400; d = shiftDate(d, 1)) rows.push(...store.eventsOn(d));
+        rows
           .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
         return JSON.stringify({ count: rows.length, events: rows.slice(0, 300).map(brief), truncated: rows.length > 300 });
       },
@@ -168,7 +158,95 @@ function buildTools(betaTool) {
         return JSON.stringify({ deleted: n });
       },
     }),
+    betaTool({
+      name: "add_rule",
+      description: "반복 규칙 하나를 만든다. 규칙은 날짜를 미리 만들지 않고 끝없이 적용되므로, 반복되는 일정은 항상 이 도구를 쓴다. 예: '매달 말일은 월세날' → type monthly_last. '10월 20일 기준 100일마다 기념일' → type every_days, base, interval 100.",
+      inputSchema: { type: "object", properties: {
+          title: { type: "string", description: "일정 제목. every_days 는 표시할 때 뒤에 '100일' 같은 일수가 자동으로 붙는다" },
+          type: { type: "string", enum: ["weekly", "monthly_day", "monthly_last", "monthly_nth", "yearly", "lunar_yearly", "every_days"], description: "weekly 매주 요일 / monthly_day 매달 ○일 / monthly_last 매달 말일 / monthly_nth 매달 ○번째 요일 / yearly 매년 양력 월일 / lunar_yearly 매년 음력 월일 / every_days 기준일부터 ○일마다" },
+          weekday: { type: "integer", description: "0=일 1=월 … 6=토. weekly, monthly_nth 에 필요" },
+          nth: { type: "integer", description: "1~5 번째, -1 은 마지막. monthly_nth 에 필요" },
+          day: { type: "integer", description: "일. monthly_day, yearly, lunar_yearly 에 필요" },
+          month: { type: "integer", description: "월 1~12. yearly, lunar_yearly 에 필요" },
+          base: { type: "string", description: "기준일 YYYY-MM-DD. every_days 에 필요" },
+          interval: { type: "integer", description: "간격(일). every_days 에 필요" },
+          count_base: { type: "boolean", description: "기준일을 1일째로 셀지. 연인 기념일은 true(기본값)" },
+          anniversary: { type: "boolean", description: "every_days 에서 매년 주년(1주년, 2주년)도 같이 표시할지" },
+          start: { type: "string", description: "이 날부터 적용, YYYY-MM-DD. 없으면 생략" },
+          end: { type: "string", description: "이 날까지 적용, YYYY-MM-DD. 끝이 없으면 생략" },
+          time: { type: "string", description: "시각 HH:MM. 없으면 생략" },
+          notify: { type: "boolean" },
+          notify_minutes_before: { type: "integer" },
+          memo: { type: "string" },
+      }, required: ["title", "type"] },
+      run: async (input) => {
+        const r = store.addRule({ ...ruleFields(input), source: "claude" });
+        onDataChange();
+        return JSON.stringify(ruleBrief(r));
+      },
+    }),
+    betaTool({
+      name: "list_rules",
+      description: "저장된 반복 규칙을 모두 읽는다. 규칙을 보여 달라는 요청이나, 수정·삭제 전에 id 를 확인할 때 쓴다.",
+      inputSchema: { type: "object", properties: {} },
+      run: async () => JSON.stringify({ count: store.data.rules.length, rules: store.data.rules.map(ruleBrief) }),
+    }),
+    betaTool({
+      name: "update_rule",
+      description: "반복 규칙 하나를 고친다. 바꿀 항목만 보낸다. 건너뛴 날을 되살리려면 clear_skips 를 true 로 보낸다.",
+      inputSchema: { type: "object", properties: {
+          id: { type: "string" },
+          title: { type: "string", description: "일정 제목. every_days 는 표시할 때 뒤에 '100일' 같은 일수가 자동으로 붙는다" },
+          type: { type: "string", enum: ["weekly", "monthly_day", "monthly_last", "monthly_nth", "yearly", "lunar_yearly", "every_days"], description: "weekly 매주 요일 / monthly_day 매달 ○일 / monthly_last 매달 말일 / monthly_nth 매달 ○번째 요일 / yearly 매년 양력 월일 / lunar_yearly 매년 음력 월일 / every_days 기준일부터 ○일마다" },
+          weekday: { type: "integer", description: "0=일 1=월 … 6=토. weekly, monthly_nth 에 필요" },
+          nth: { type: "integer", description: "1~5 번째, -1 은 마지막. monthly_nth 에 필요" },
+          day: { type: "integer", description: "일. monthly_day, yearly, lunar_yearly 에 필요" },
+          month: { type: "integer", description: "월 1~12. yearly, lunar_yearly 에 필요" },
+          base: { type: "string", description: "기준일 YYYY-MM-DD. every_days 에 필요" },
+          interval: { type: "integer", description: "간격(일). every_days 에 필요" },
+          count_base: { type: "boolean", description: "기준일을 1일째로 셀지. 연인 기념일은 true(기본값)" },
+          anniversary: { type: "boolean", description: "every_days 에서 매년 주년(1주년, 2주년)도 같이 표시할지" },
+          start: { type: "string", description: "이 날부터 적용, YYYY-MM-DD. 없으면 생략" },
+          end: { type: "string", description: "이 날까지 적용, YYYY-MM-DD. 끝이 없으면 생략" },
+          time: { type: "string", description: "시각 HH:MM. 없으면 생략" },
+          notify: { type: "boolean" },
+          notify_minutes_before: { type: "integer" },
+          memo: { type: "string" },
+          clear_skips: { type: "boolean" },
+      }, required: ["id"] },
+      run: async (input) => {
+        const f = ruleFields(input);
+        if (input.clear_skips) f.skip = [];
+        const r = store.updateRule(String(input.id), f);
+        if (!r) throw new Error("그 id 의 규칙이 없습니다. list_rules 로 id 를 확인하세요");
+        onDataChange();
+        return JSON.stringify(ruleBrief(r));
+      },
+    }),
+    betaTool({
+      name: "delete_rule",
+      description: "반복 규칙을 id 로 삭제한다. 그 규칙의 모든 날짜가 달력에서 사라진다. 사용자가 삭제를 분명히 요청했을 때만 호출한다.",
+      inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      run: async (input) => {
+        const ok = store.removeRule(String(input.id));
+        onDataChange();
+        return JSON.stringify({ deleted: ok });
+      },
+    }),
   ];
+}
+
+// 도구 입력(snake_case)을 저장 형식으로 옮긴다. 보내지 않은 항목은 건드리지 않는다.
+function ruleFields(input) {
+  const f = {};
+  for (const k of ["title", "type", "weekday", "nth", "day", "month", "base", "interval", "anniversary", "notify", "memo"]) if (input[k] !== undefined) f[k] = input[k];
+  if (input.count_base !== undefined) f.countBase = input.count_base;
+  if (input.notify_minutes_before !== undefined) f.notifyMinutesBefore = input.notify_minutes_before;
+  for (const k of ["start", "end", "time"]) if (input[k] !== undefined) f[k] = input[k] || null;
+  return f;
+}
+function ruleBrief(r) {
+  return { id: r.id, title: r.title, summary: describeRule(r), type: r.type, start: r.start, end: r.end, time: r.time, notify: r.notify, notifyMinutesBefore: r.notifyMinutesBefore, skipped: r.skip };
 }
 
 function systemPrompt() {
@@ -179,7 +257,8 @@ function systemPrompt() {
     "당신은 한국어 개인 플래너 앱 안에서 일하는 비서입니다. 사용자의 캘린더 일정을 도구로 읽고, 추가하고, 고치고, 지웁니다.",
     `오늘은 ${d} (${wd}요일)이고, 사용자의 시간대는 ${Intl.DateTimeFormat().resolvedOptions().timeZone} 입니다.`,
     "일정을 바꾸는 요청에는 도구를 써서 실제로 반영한 다음, 무엇을 몇 건 반영했는지 한두 문장으로 알려 주세요. 도구를 쓰지 않고 반영했다고 말하지 마세요.",
-    "반복 일정에 끝나는 시점이 없으면 주 단위는 앞으로 12주, 기념일은 5회를 기본으로 넣고 그렇게 했다고 알려 주세요.",
+    "반복되는 일정(매주, 매달, 매달 말일, 매년, 음력, ○일마다 기념일)은 날짜를 여러 개 넣지 말고 add_rule 로 규칙 하나만 만드세요. 규칙은 끝없이 적용됩니다.",
+    "사용자가 규칙을 보여 달라고 하면 list_rules 로 읽어 제목과 반복 방식을 한 줄씩 알려 주고, 고치거나 지워 달라고 하면 update_rule, delete_rule 을 쓰세요.",
     "날짜가 모호해서 틀린 일정이 들어갈 수 있으면 넣기 전에 한 가지만 물어보세요.",
     "답은 짧은 평문으로 씁니다. 마크다운 기호는 쓰지 않습니다.",
   ].join("\n");

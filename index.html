@@ -52,7 +52,10 @@
   <section class="view" id="view-calendar">
     <header class="topbar">
       <h1><button type="button" id="cal-title-btn" aria-haspopup="dialog" aria-label="달 선택"><span id="cal-title"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></h1>
-      <button type="button" class="ghost" id="cal-today">오늘</button>
+      <div class="topbtns">
+        <button type="button" class="ghost" id="cal-rules">반복</button>
+        <button type="button" class="ghost" id="cal-today">오늘</button>
+      </div>
     </header>
     <div class="weekdays" aria-hidden="true">
       <span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span><span class="sun">일</span>
@@ -140,6 +143,67 @@
       <label class="field"><span>메모</span><textarea id="edit-memo" rows="2"></textarea></label>
       <div class="actions">
         <button type="button" class="danger" id="edit-delete">삭제</button>
+        <button type="submit" class="primary">저장</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- 반복 규칙 -->
+  <section class="sheet" id="rules" role="dialog" aria-modal="true" aria-label="반복 규칙" hidden>
+    <div id="rule-list-pane">
+      <div class="sheet-head">
+        <div><h2>반복 규칙</h2><p class="muted">규칙 하나가 모든 해에 적용됩니다. 줄을 왼쪽으로 밀면 삭제됩니다.</p></div>
+        <button type="button" class="ghost" id="rules-close">닫기</button>
+      </div>
+      <ul class="list" id="rule-list"></ul>
+      <div class="actions"><button type="button" class="primary" id="rule-new">+ 새 규칙</button></div>
+    </div>
+    <form id="rule-form" hidden>
+      <div class="sheet-head">
+        <h2 id="rule-form-title">새 규칙</h2>
+        <button type="button" class="ghost" id="rule-back">뒤로</button>
+      </div>
+      <label class="field"><span>제목</span><input id="rule-title" type="text" autocomplete="off" required placeholder="예: 월세날"></label>
+      <label class="field"><span>반복 방식</span>
+        <select id="rule-type">
+          <option value="weekly">매주 ○요일</option>
+          <option value="monthly_day">매달 ○일</option>
+          <option value="monthly_last">매달 말일</option>
+          <option value="monthly_nth">매달 ○번째 ○요일</option>
+          <option value="yearly">매년 양력 ○월 ○일</option>
+          <option value="lunar_yearly">매년 음력 ○월 ○일</option>
+          <option value="every_days">기준일부터 ○일마다</option>
+        </select>
+      </label>
+      <div class="row2">
+        <label class="field" data-for="monthly_nth"><span>몇 번째</span>
+          <select id="rule-nth"><option value="1">첫째</option><option value="2">둘째</option><option value="3">셋째</option><option value="4">넷째</option><option value="5">다섯째</option><option value="-1">마지막</option></select>
+        </label>
+        <label class="field" data-for="weekly monthly_nth"><span>요일</span><select id="rule-weekday"><option value="1">월요일</option><option value="2">화요일</option><option value="3">수요일</option><option value="4">목요일</option><option value="5">금요일</option><option value="6">토요일</option><option value="0">일요일</option></select></label>
+        <label class="field" data-for="yearly lunar_yearly"><span>월</span><input id="rule-month" type="number" inputmode="numeric" min="1" max="12"></label>
+        <label class="field" data-for="monthly_day yearly lunar_yearly"><span>일</span><input id="rule-day" type="number" inputmode="numeric" min="1" max="31"></label>
+        <label class="field" data-for="every_days"><span>기준일</span><input id="rule-base" type="date"></label>
+        <label class="field" data-for="every_days"><span>간격 (일)</span><input id="rule-interval" type="number" inputmode="numeric" min="1"></label>
+      </div>
+      <label class="switch" data-for="every_days"><input id="rule-countbase" type="checkbox"><span>기준일을 1일째로 세기</span></label>
+      <label class="switch" data-for="every_days"><input id="rule-anniv" type="checkbox"><span>매년 주년도 같이 표시</span></label>
+      <div class="row2">
+        <label class="field"><span>시작일 (선택)</span><input id="rule-start" type="date"></label>
+        <label class="field"><span>종료일 (선택)</span><input id="rule-end" type="date"></label>
+      </div>
+      <label class="field"><span>시간 (선택)</span><input id="rule-time" type="time"></label>
+      <label class="switch"><input id="rule-notify" type="checkbox"><span>알림 받기</span></label>
+      <label class="field" id="rule-before-wrap"><span>알림 시점</span>
+        <select id="rule-before"><option value="0">정시</option><option value="10">10분 전</option><option value="30">30분 전</option><option value="60">1시간 전</option><option value="1440">하루 전</option></select>
+      </label>
+      <label class="field"><span>메모</span><textarea id="rule-memo" rows="2"></textarea></label>
+      <div id="rule-skip-wrap" class="actions" style="justify-content:space-between;align-items:center">
+        <span class="muted" id="rule-skip-text"></span>
+        <button type="button" class="ghost" id="rule-skip-clear">건너뛴 날 되살리기</button>
+      </div>
+      <p class="muted" id="rule-msg"></p>
+      <div class="actions">
+        <button type="button" class="danger" id="rule-delete">규칙 삭제</button>
         <button type="submit" class="primary">저장</button>
       </div>
     </form>
