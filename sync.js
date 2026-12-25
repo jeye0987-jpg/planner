@@ -129,10 +129,11 @@ export async function syncNow() {
         onChange?.();
       }
       const local = { events: store.data.events, rules: store.data.rules, goals: store.data.goals };
-      const stale = !remote?.upcomingFrom || Date.now() - Date.parse(remote.upcomingFrom) > 7 * 864e5;
+      // 저장소의 펼친 목록이 지금 데이터와 다르면 다시 올린다. 저장소에서 직접 고친 일정이나 날짜가 넘어간 경우가 여기에 해당한다.
+      const now = new Date(), upcoming = buildUpcoming(store.data, now);
+      const stale = JSON.stringify(upcoming) !== JSON.stringify(remote?.upcoming);
       if (!remote || core(local) !== core(remote) || stale) {
-        const now = new Date();
-        const file = { schema: 1, updatedAt: now.toISOString(), ...local, upcomingFrom: now.toISOString(), upcoming: buildUpcoming(store.data, now) };
+        const file = { schema: 1, updatedAt: now.toISOString(), ...local, upcomingFrom: now.toISOString(), upcoming };
         const put = await gh("PUT", { message: "플래너 동기화", content: b64encode(JSON.stringify(file, null, 1) + "\n"), sha });
         if ((put.status === 409 || put.status === 422) && attempt < 2) continue; // 그사이 저장소가 바뀌었다. 다시 읽고 합친다
         if (put.status === 404) throw new SyncError("저장소를 찾을 수 없습니다. 저장소 이름과 토큰의 저장소 선택을 확인하세요.");
