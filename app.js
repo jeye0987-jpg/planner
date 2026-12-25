@@ -48,7 +48,12 @@ export const store = {
   },
   eventsOn(date) {
     return this.data.events.filter((e) => e.date === date)
-      .sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99") || a.createdAt.localeCompare(b.createdAt));
+      .sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || (a.time || "99:99").localeCompare(b.time || "99:99") || a.createdAt.localeCompare(b.createdAt));
+  },
+  // 하루 안의 순서를 화면에 보이는 id 순서대로 저장한다.
+  reorderEvents(ids) {
+    ids.forEach((id, i) => { const e = this.data.events.find((x) => x.id === id); if (e) e.order = i; });
+    this.save();
   },
 };
 
@@ -62,6 +67,7 @@ function normEvent(e) {
     date: e.date,
     time,
     done: !!e.done,
+    order: Number.isFinite(e.order) ? e.order : null,
     notify: !!e.notify,
     notifyMinutesBefore: Number.isFinite(+e.notifyMinutesBefore) ? Math.max(0, Math.round(+e.notifyMinutesBefore)) : 0,
     memo: typeof e.memo === "string" ? e.memo.slice(0, 1000) : "",
@@ -260,14 +266,19 @@ function renderSheet() {
     ul.append(p);
   }
   for (const e of evs) ul.append(itemRow({
-    title: e.title, meta: metaOf(e), done: e.done,
+    id: e.id, title: e.title, meta: metaOf(e), done: e.done,
     onToggle: () => { store.updateEvent(e.id, { done: !e.done }); renderSheet(); renderCalendar(); },
     onOpen: () => openEdit(e.id),
   }));
 }
-function itemRow({ title, meta, done, onToggle, onOpen, onDelete }) {
+function itemRow({ id, title, meta, done, onToggle, onOpen, onDelete }) {
   const li = document.createElement("li");
   if (done) li.classList.add("done");
+  li.dataset.id = id;
+  const grip = document.createElement("button");
+  grip.type = "button"; grip.className = "grip"; grip.setAttribute("aria-label", `${title} 순서 바꾸기. 위아래로 끌거나 화살표 키를 누르세요`);
+  for (let i = 0; i < 6; i++) grip.append(document.createElement("i"));
+  li.append(grip);
   const body = document.createElement(onOpen ? "button" : "div");
   if (onOpen) { body.type = "button"; body.addEventListener("click", onOpen); }
   body.className = "body";
@@ -326,6 +337,54 @@ $("sheet-close").addEventListener("click", closeSheets);
 $("backdrop").addEventListener("click", closeSheets);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheets(); });
 
+/* ---------- 끌어서 순서 바꾸기 ---------- */
+// 왼쪽 손잡이를 위아래로 끌면 줄이 따라 움직이고, 놓는 순간 onDone(id 배열)을 부른다.
+function enableReorder(ul, onDone) {
+  let li = null;
+  const ids = () => [...ul.querySelectorAll("li[data-id]")].map((x) => x.dataset.id);
+  ul.addEventListener("pointerdown", (e) => {
+    const grip = e.target.closest(".grip");
+    if (!grip) return;
+    li = grip.closest("li");
+    li.classList.add("dragging");
+    grip.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  ul.addEventListener("pointermove", (e) => {
+    if (!li) return;
+    for (const other of ul.querySelectorAll("li[data-id]")) {
+      if (other === li) continue;
+      const r = other.getBoundingClientRect();
+      if (e.clientY < r.top || e.clientY > r.bottom) continue;
+      const before = e.clientY < r.top + r.height / 2;
+      if (before && other.previousElementSibling !== li) ul.insertBefore(li, other);
+      else if (!before && other.nextElementSibling !== li) ul.insertBefore(li, other.nextElementSibling);
+      break;
+    }
+  });
+  const end = () => { if (!li) return; li.classList.remove("dragging"); li = null; onDone(ids()); };
+  ul.addEventListener("pointerup", end);
+  ul.addEventListener("pointercancel", end);
+  ul.addEventListener("keydown", (e) => {
+    const grip = e.target.closest?.(".grip");
+    if (!grip || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    e.preventDefault();
+    const row = grip.closest("li"), id = row.dataset.id;
+    const sib = e.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
+    if (!sib?.dataset.id) return;
+    ul.insertBefore(row, e.key === "ArrowUp" ? sib : sib.nextElementSibling);
+    onDone(ids());
+    ul.querySelector(`li[data-id="${CSS.escape(id)}"] .grip`)?.focus();
+  });
+}
+enableReorder($("sheet-list"), (ids) => { store.reorderEvents(ids); renderSheet(); renderCalendar(); });
+const reorderGoals = (ids) => {
+  ids.forEach((id, i) => { const g = store.data.goals.find((x) => x.id === id); if (g) g.order = i; });
+  store.save(); renderGoals();
+};
+enableReorder($("goal-month-list"), reorderGoals);
+enableReorder($("goal-year-list"), reorderGoals);
+
 /* ---------- 목표 ---------- */
 let goalMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let goalYear = new Date().getFullYear();
@@ -338,14 +397,15 @@ function renderGoals() {
 }
 function fillGoals(ul, scope, period, emptyText) {
   ul.textContent = "";
-  const items = store.data.goals.filter((g) => g.scope === scope && g.period === period);
+  const items = store.data.goals.filter((g) => g.scope === scope && g.period === period)
+    .sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || a.createdAt.localeCompare(b.createdAt));
   if (!items.length) {
     const li = document.createElement("li");
     li.className = "empty"; li.style.cssText = "background:none;border:0;min-height:0";
     li.textContent = emptyText; ul.append(li);
   }
   for (const g of items) ul.append(itemRow({
-    title: g.text, done: g.done,
+    id: g.id, title: g.text, done: g.done,
     onToggle: () => { g.done = !g.done; store.save(); renderGoals(); },
     onDelete: () => { store.data.goals = store.data.goals.filter((x) => x.id !== g.id); store.save(); renderGoals(); },
   }));
