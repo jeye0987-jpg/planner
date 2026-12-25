@@ -228,7 +228,7 @@ function renderMonth(el, first) {
     const evs = store.eventsOn(key);
     evs.slice(0, maxChips).forEach((e) => {
       const c = document.createElement("span");
-      c.className = "chip" + (e.done ? " done" : isPast(e.date) ? " past" : "");
+      c.className = "chip" + (hasAlarm(e) ? " has-alarm" : "") + (e.done ? " done" : isPast(e.date) ? " past" : "");
       c.textContent = e.title;
       btn.append(c);
     });
@@ -402,7 +402,7 @@ function renderSheet() {
     ul.append(p);
   }
   for (const e of evs) ul.append(itemRow(e.isRule ? {
-    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date), onAlarm: () => openAlarm(e),
+    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date), alarm: hasAlarm(e), onAlarm: () => openAlarm(e),
     onToggle: () => { // 반복 일정의 완료는 날짜마다 따로 기록한다
       const r = store.data.rules.find((x) => x.id === e.ruleId);
       if (r) { if (r.done[e.date]) delete r.done[e.date]; else r.done[e.date] = true; store.save(); }
@@ -414,17 +414,19 @@ function renderSheet() {
       renderSheet(); renderCalendar();
     },
   } : {
-    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date), onAlarm: () => openAlarm(e),
+    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date), alarm: hasAlarm(e), onAlarm: () => openAlarm(e),
     onToggle: () => { store.updateEvent(e.id, { done: !e.done }); renderSheet(); renderCalendar(); },
     onOpen: () => openEdit(e.id),
     onDelete: () => { store.removeEvent(e.id); renderSheet(); renderCalendar(); },
   }));
 }
 // 이틀 이상 지난 일정은 완료한 것처럼 줄을 그어 보여 준다. 완료 기록 자체는 바꾸지 않는다.
+const hasAlarm = (e) => !!(e.alarm || (e.notify && e.time)); // 알람이 울리는 일정은 분홍색으로 구분한다
 const isPast = (date) => date <= ymd(addDays(new Date(), -2));
-function itemRow({ id, title, meta, done, past, onToggle, onOpen, onDelete, onAlarm }) {
+function itemRow({ id, title, meta, done, past, alarm, onToggle, onOpen, onDelete, onAlarm }) {
   const li = document.createElement("li");
   if (done) li.classList.add("done"); else if (past) li.classList.add("past");
+  if (alarm) li.classList.add("has-alarm");
   li.dataset.id = id;
   const row = document.createElement("div");
   row.className = "row";
