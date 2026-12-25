@@ -341,6 +341,26 @@ function metaOf(e) {
   return parts.join(" · ");
 }
 function beforeText(min) { return min >= 1440 ? `${Math.round(min / 1440)}일 전` : min >= 60 ? `${Math.round(min / 60)}시간 전` : `${min}분 전`; }
+// 모두 삭제는 한 번 누르면 확인을 묻고, 3초 안에 다시 눌러야 지운다.
+let clearTimer = null;
+function armClear(on) {
+  clearTimeout(clearTimer);
+  const b = $("sheet-clear");
+  b.dataset.armed = on ? "1" : "";
+  b.textContent = on ? "정말 삭제?" : "모두 삭제";
+  b.classList.toggle("armed", on);
+  if (on) clearTimer = setTimeout(() => armClear(false), 3000);
+}
+$("sheet-clear").addEventListener("click", () => {
+  if (!$("sheet-clear").dataset.armed) return armClear(true);
+  for (const e of store.eventsOn(sheetDate)) {
+    if (e.isRule) { // 반복 일정은 이 날 하루만 건너뛴다. 규칙은 남는다
+      const r = store.data.rules.find((x) => x.id === e.ruleId);
+      if (r && !r.skip.includes(e.date)) { r.skip.push(e.date); r.updatedAt = new Date().toISOString(); }
+    } else store.data.events = store.data.events.filter((x) => x.id !== e.id);
+  }
+  store.save(); renderSheet(); renderCalendar();
+});
 function renderSheet() {
   const d = parse(sheetDate), mark = markOf(sheetDate);
   $("sheet-date").textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEK[d.getDay()]})`;
@@ -349,6 +369,8 @@ function renderSheet() {
   const ul = $("sheet-list");
   ul.textContent = "";
   const evs = store.eventsOn(sheetDate);
+  $("sheet-clear").hidden = !evs.length;
+  armClear(false);
   if (!evs.length) {
     const p = document.createElement("li");
     p.className = "empty"; p.style.cssText = "background:none;border:0;min-height:0";
