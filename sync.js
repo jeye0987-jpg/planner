@@ -42,17 +42,27 @@ export function mergeData(base, local, remote) {
 
 const core = (d) => JSON.stringify(KINDS.map((k) => [...(d?.[k] || [])].sort((a, b) => (a.id < b.id ? -1 : 1))));
 
+// 알람을 보낼 시각(그 지역 시각, "YYYY-MM-DDTHH:MM"). 알람이 없으면 null.
+// 알람 시각을 직접 정했으면 그 시각, 아니면 알림을 켠 일정의 시작 시각에서 notifyMinutesBefore 분 전.
+function alarmAt(date, time, alarm, notify, before) {
+  if (alarm) return `${date}T${alarm}`;
+  if (!notify || !time) return null;
+  const [y, m, d] = date.split("-").map(Number), [hh, mm] = time.split(":").map(Number);
+  const t = new Date(y, m - 1, d, hh, mm - (before || 0));
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:${pad(t.getMinutes())}`;
+}
+
 // 오늘부터 days 일 동안의 일정을 날짜순으로 펼친다. 알림을 보내는 쪽은 반복 규칙을 직접 계산하지 않고 이 목록만 읽으면 된다.
 export function buildUpcoming(data, from = new Date(), days = 366) {
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const start = ymd(from), end = ymd(new Date(from.getFullYear(), from.getMonth(), from.getDate() + days));
   const out = data.events.filter((e) => e.date >= start && e.date <= end)
-    .map((e) => ({ date: e.date, time: e.time, title: e.title, notify: e.notify, notifyMinutesBefore: e.notifyMinutesBefore, done: e.done, memo: e.memo, id: e.id }));
+    .map((e) => ({ date: e.date, time: e.time, title: e.title, alarmAt: alarmAt(e.date, e.time, e.alarm, e.notify, e.notifyMinutesBefore), notify: e.notify, notifyMinutesBefore: e.notifyMinutesBefore, done: e.done, memo: e.memo, id: e.id }));
   for (let y = from.getFullYear(), m = from.getMonth(), i = 0; i <= days / 28 + 1; i++, m++) {
     if (m > 11) { m = 0; y++; }
     for (const r of data.rules) for (const o of ruleDatesInMonth(r, y, m)) {
       if (o.date < start || o.date > end) continue;
-      out.push({ date: o.date, time: r.time, title: o.title, notify: r.notify, notifyMinutesBefore: r.notifyMinutesBefore, done: !!r.done[o.date], memo: r.memo, ruleId: r.id });
+      out.push({ date: o.date, time: r.time, title: o.title, alarmAt: alarmAt(o.date, r.time, r.alarm, r.notify, r.notifyMinutesBefore), notify: r.notify, notifyMinutesBefore: r.notifyMinutesBefore, done: !!r.done[o.date], memo: r.memo, ruleId: r.id });
     }
   }
   return out.sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));

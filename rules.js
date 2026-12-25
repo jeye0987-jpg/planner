@@ -78,6 +78,7 @@ export function normRule(r, uid) {
     end: isDate(r.end) ? r.end : null,
     time: /^\d{2}:\d{2}$/.test(r.time || "") ? r.time : null,
     weekend: r.weekend === "before" ? "before" : null,
+    alarm: /^\d{2}:\d{2}$/.test(r.alarm || "") ? r.alarm : null,
     notify: !!r.notify,
     notifyMinutesBefore: Number.isFinite(+r.notifyMinutesBefore) ? Math.max(0, Math.round(+r.notifyMinutesBefore)) : 0,
     memo: typeof r.memo === "string" ? r.memo.slice(0, 1000) : "",

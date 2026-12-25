@@ -80,7 +80,7 @@ export const store = {
       if (!byDate.has(o.date)) byDate.set(o.date, []);
       byDate.get(o.date).push({
         id: `r:${r.id}:${o.date}`, ruleId: r.id, isRule: true, ruleText: describeRule(r), title: o.title, date: o.date, time: r.time,
-        done: !!r.done[o.date], order: r.order, notify: r.notify, notifyMinutesBefore: r.notifyMinutesBefore, source: r.source, createdAt: r.createdAt,
+        done: !!r.done[o.date], order: r.order, alarm: r.alarm, notify: r.notify, notifyMinutesBefore: r.notifyMinutesBefore, source: r.source, createdAt: r.createdAt,
       });
     }
     this._occ.set(key, byDate);
@@ -115,6 +115,7 @@ function normEvent(e) {
     order: Number.isFinite(e.order) ? e.order : null,
     notify: !!e.notify,
     notifyMinutesBefore: Number.isFinite(+e.notifyMinutesBefore) ? Math.max(0, Math.round(+e.notifyMinutesBefore)) : 0,
+    alarm: /^\d{2}:\d{2}$/.test(e.alarm || "") ? e.alarm : null, // 이 날 이 시각에 알람을 보낸다
     memo: typeof e.memo === "string" ? e.memo.slice(0, 1000) : "",
     source: e.source === "claude" ? "claude" : "user",
     createdAt: e.createdAt || now,
@@ -329,17 +330,41 @@ function openSheet(date) {
   $("backdrop").hidden = false; $("sheet").hidden = false;
 }
 function closeSheets() {
-  $("backdrop").hidden = true; $("sheet").hidden = true; $("settings").hidden = true; $("picker").hidden = true;
+  $("backdrop").hidden = true; $("sheet").hidden = true; $("settings").hidden = true; $("picker").hidden = true; $("alarm").hidden = true;
   sheetDate = null; editId = null;
 }
 function showPane(edit) { $("sheet-list-pane").hidden = edit; $("edit-pane").hidden = !edit; }
 function metaOf(e) {
   const parts = [e.time || "할 일"];
+  if (e.alarm) parts.push(`알람 ${e.alarm}`);
   if (e.notify) parts.push(e.notifyMinutesBefore ? `알림 ${beforeText(e.notifyMinutesBefore)}` : "알림 정시");
   if (e.source === "claude" && !e.isRule) parts.push("Claude가 추가");
   return parts.join(" · ");
 }
 function beforeText(min) { return min >= 1440 ? `${Math.round(min / 1440)}일 전` : min >= 60 ? `${Math.round(min / 60)}시간 전` : `${min}분 전`; }
+/* ---------- 알람 ---------- */
+// 일정에는 그 일정의 알람 시각을, 반복 일정에는 규칙의 알람 시각을 저장한다(반복되는 모든 날에 적용).
+let alarmFor = null;
+function openAlarm(e) {
+  alarmFor = e;
+  $("alarm-title").textContent = e.title;
+  $("alarm-time").value = e.alarm || e.time || "09:00";
+  $("alarm-note").textContent = e.isRule ? "반복 일정이라 반복되는 모든 날에 이 시각으로 알람이 설정됩니다." : "";
+  $("alarm-off").hidden = !e.alarm;
+  $("alarm").hidden = false;
+}
+function setAlarm(value) {
+  const e = alarmFor;
+  if (!e) return;
+  if (e.isRule) store.updateRule(e.ruleId, { alarm: value });
+  else store.updateEvent(e.id, { alarm: value });
+  $("alarm").hidden = true; alarmFor = null;
+  renderSheet();
+}
+$("alarm").addEventListener("submit", (ev) => { ev.preventDefault(); if ($("alarm-time").value) setAlarm($("alarm-time").value); });
+$("alarm-off").addEventListener("click", () => setAlarm(null));
+$("alarm-cancel").addEventListener("click", () => { $("alarm").hidden = true; alarmFor = null; });
+
 // 모두 삭제는 한 번 누르면 확인을 묻고, 3초 안에 다시 눌러야 지운다.
 let clearTimer = null;
 function armClear(on) {
@@ -377,7 +402,7 @@ function renderSheet() {
     ul.append(p);
   }
   for (const e of evs) ul.append(itemRow(e.isRule ? {
-    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date),
+    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date), onAlarm: () => openAlarm(e),
     onToggle: () => { // 반복 일정의 완료는 날짜마다 따로 기록한다
       const r = store.data.rules.find((x) => x.id === e.ruleId);
       if (r) { if (r.done[e.date]) delete r.done[e.date]; else r.done[e.date] = true; store.save(); }
@@ -389,7 +414,7 @@ function renderSheet() {
       renderSheet(); renderCalendar();
     },
   } : {
-    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date),
+    id: e.id, title: e.title, meta: metaOf(e), done: e.done, past: isPast(e.date), onAlarm: () => openAlarm(e),
     onToggle: () => { store.updateEvent(e.id, { done: !e.done }); renderSheet(); renderCalendar(); },
     onOpen: () => openEdit(e.id),
     onDelete: () => { store.removeEvent(e.id); renderSheet(); renderCalendar(); },
@@ -397,7 +422,7 @@ function renderSheet() {
 }
 // 이틀 이상 지난 일정은 완료한 것처럼 줄을 그어 보여 준다. 완료 기록 자체는 바꾸지 않는다.
 const isPast = (date) => date <= ymd(addDays(new Date(), -2));
-function itemRow({ id, title, meta, done, past, onToggle, onOpen, onDelete }) {
+function itemRow({ id, title, meta, done, past, onToggle, onOpen, onDelete, onAlarm }) {
   const li = document.createElement("li");
   if (done) li.classList.add("done"); else if (past) li.classList.add("past");
   li.dataset.id = id;
@@ -418,6 +443,12 @@ function itemRow({ id, title, meta, done, past, onToggle, onOpen, onDelete }) {
   c.addEventListener("click", onToggle);
   row.append(grip, body, c);
   li.append(row);
+  if (onAlarm) { // 줄을 왼쪽으로 밀면 삭제 옆에 나타나는 알람 버튼
+    const a = document.createElement("button");
+    a.type = "button"; a.className = "swipe-alarm"; a.textContent = "알람"; a.setAttribute("aria-label", `${title} 알람 설정`);
+    a.addEventListener("click", onAlarm);
+    li.append(a);
+  }
   if (onDelete) { // 줄을 왼쪽으로 밀면 나타나는 삭제 버튼
     const x = document.createElement("button");
     x.type = "button"; x.className = "swipe-del"; x.textContent = "삭제"; x.setAttribute("aria-label", `${title} 삭제`);

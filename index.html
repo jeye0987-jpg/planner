@@ -148,6 +148,19 @@
     </form>
   </section>
 
+  <!-- 알람 시각 -->
+  <form class="alarm" id="alarm" role="dialog" aria-modal="true" aria-labelledby="alarm-head" hidden>
+    <h2 id="alarm-head">알람</h2>
+    <p class="muted" id="alarm-title"></p>
+    <label class="field">알람 시각<input id="alarm-time" type="time" required></label>
+    <p class="muted" id="alarm-note"></p>
+    <div class="actions">
+      <button type="button" class="danger" id="alarm-off">알람 끄기</button>
+      <button type="button" class="ghost" id="alarm-cancel">취소</button>
+      <button type="submit" class="primary">저장</button>
+    </div>
+  </form>
+
   <!-- 달 선택 -->
   <section class="sheet" id="picker" role="dialog" aria-modal="true" aria-label="달 선택" hidden>
     <div class="sheet-head">
