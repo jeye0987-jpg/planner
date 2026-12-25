@@ -1,0 +1,406 @@
+// 개인 플래너: 캘린더, 목표, 저장소. 채팅은 chat.js 가 맡는다.
+import { initChat, refreshChat } from "./chat.js";
+
+const STORE_KEY = "planner.data.v1";
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
+
+/* ---------- 저장소 ---------- */
+export const store = {
+  data: { schema: 1, updatedAt: null, events: [], goals: [] },
+  load() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) this.replace(JSON.parse(raw), false);
+    } catch { /* 저장소를 못 읽으면 빈 상태로 시작한다 */ }
+  },
+  replace(obj, save = true) {
+    if (!obj || !Array.isArray(obj.events)) throw new Error("events 배열이 없습니다");
+    this.data = { schema: 1, updatedAt: obj.updatedAt || null, events: obj.events.map(normEvent).filter(Boolean), goals: (obj.goals || []).filter((g) => g && g.text) };
+    if (save) this.save();
+  },
+  save() {
+    this.data.updatedAt = new Date().toISOString();
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(this.data)); } catch { /* 저장 실패는 화면 동작을 막지 않는다 */ }
+  },
+  addEvent(fields) {
+    const e = normEvent({ id: uid(), createdAt: new Date().toISOString(), ...fields });
+    if (!e) throw new Error("제목과 날짜(YYYY-MM-DD)가 필요합니다");
+    this.data.events.push(e); this.save(); return e;
+  },
+  updateEvent(id, fields) {
+    const i = this.data.events.findIndex((e) => e.id === id);
+    if (i < 0) return null;
+    const e = normEvent({ ...this.data.events[i], ...fields, id, updatedAt: new Date().toISOString() });
+    if (!e) throw new Error("제목과 날짜(YYYY-MM-DD)가 필요합니다");
+    this.data.events[i] = e; this.save(); return e;
+  },
+  removeEvent(id) {
+    const n = this.data.events.length;
+    this.data.events = this.data.events.filter((e) => e.id !== id);
+    if (this.data.events.length !== n) { this.save(); return true; }
+    return false;
+  },
+  eventsOn(date) {
+    return this.data.events.filter((e) => e.date === date)
+      .sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99") || a.createdAt.localeCompare(b.createdAt));
+  },
+};
+
+function normEvent(e) {
+  if (!e || typeof e.title !== "string" || !e.title.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(e.date || "")) return null;
+  const time = /^\d{2}:\d{2}$/.test(e.time || "") ? e.time : null;
+  const now = new Date().toISOString();
+  return {
+    id: e.id || uid(),
+    title: e.title.trim().slice(0, 200),
+    date: e.date,
+    time,
+    done: !!e.done,
+    notify: !!e.notify,
+    notifyMinutesBefore: Number.isFinite(+e.notifyMinutesBefore) ? Math.max(0, Math.round(+e.notifyMinutesBefore)) : 0,
+    memo: typeof e.memo === "string" ? e.memo.slice(0, 1000) : "",
+    source: e.source === "claude" ? "claude" : "user",
+    createdAt: e.createdAt || now,
+    updatedAt: e.updatedAt || e.createdAt || now,
+  };
+}
+
+/* ---------- 공휴일 ---------- */
+let HOL = null;
+const holCache = new Map();
+async function loadHolidays() {
+  try { HOL = await (await fetch("holidays.json")).json(); } catch { HOL = null; }
+  holCache.clear();
+}
+// 한 해의 { "YYYY-MM-DD": { names: [], holiday: bool } } 를 만든다.
+export function yearMarks(year) {
+  if (holCache.has(year)) return holCache.get(year);
+  const marks = {};
+  const put = (date, name, holiday) => {
+    const m = (marks[date] ||= { names: [], holiday: false });
+    if (!m.names.includes(name)) m.names.push(name);
+    if (holiday) m.holiday = true;
+  };
+  if (HOL) {
+    const groups = [];
+    for (const f of HOL.fixed) {
+      if ((f.from && year < f.from) || (f.until && year > f.until)) continue;
+      groups.push({ days: [`${year}-${f.md}`], name: f.name, rule: f.sub });
+    }
+    const lunar = HOL.lunar[year];
+    if (lunar) {
+      const three = (mid, names) => [-1, 0, 1].map((o) => ymd(addDays(parse(mid), o))).map((d, i) => ({ d, n: names[i] }));
+      const s = three(lunar.seollal, ["설날 연휴", "설날", "설날 연휴"]);
+      const c = three(lunar.chuseok, ["추석 연휴", "추석", "추석 연휴"]);
+      groups.push({ days: s.map((x) => x.d), names: s.map((x) => x.n), rule: "sunday" });
+      groups.push({ days: c.map((x) => x.d), names: c.map((x) => x.n), rule: "sunday" });
+      groups.push({ days: [lunar.buddha], name: "부처님오신날", rule: "weekend" });
+    }
+    groups.sort((a, b) => a.days[0].localeCompare(b.days[0]));
+    const owner = {};
+    groups.forEach((g, gi) => g.days.forEach((d, i) => {
+      put(d, g.names ? g.names[i] : g.name, true);
+      (owner[d] ||= []).push(gi);
+    }));
+    for (const x of HOL.extra) if (x.date.startsWith(year + "-")) put(x.date, x.name, true);
+    // 대체공휴일: 주말(설·추석은 일요일)과 겹치거나 다른 공휴일과 겹치면 다음 평일을 쉰다.
+    groups.forEach((g, gi) => {
+      if (g.rule === "none") return;
+      const hit = g.days.some((d) => {
+        const dow = parse(d).getDay();
+        const weekend = g.rule === "weekend" ? dow === 0 || dow === 6 : dow === 0;
+        return weekend || owner[d].some((o) => o < gi);
+      });
+      if (!hit) return;
+      let d = addDays(parse(g.days[g.days.length - 1]), 1);
+      while (d.getDay() === 0 || d.getDay() === 6 || marks[ymd(d)]?.holiday) d = addDays(d, 1);
+      put(ymd(d), "대체공휴일", true);
+    });
+    for (const r of HOL.remove || []) delete marks[r];
+    for (const s of HOL.special) {
+      if ((s.from && year < s.from) || (s.until && year > s.until)) continue;
+      put(`${year}-${s.md}`, s.name, false);
+    }
+  }
+  holCache.set(year, marks);
+  return marks;
+}
+const markOf = (date) => yearMarks(+date.slice(0, 4))[date];
+
+/* ---------- 캘린더 ---------- */
+const today = () => ymd(new Date());
+let cur = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+const monthsEl = $("months");
+
+function renderMonth(el, first) {
+  el.textContent = "";
+  const y = first.getFullYear(), m = first.getMonth();
+  const lead = (first.getDay() + 6) % 7; // 월요일 시작
+  const days = new Date(y, m + 1, 0).getDate();
+  const cells = Math.ceil((lead + days) / 7) * 7;
+  const t = today();
+  const maxChips = cells > 35 ? 2 : 3;
+  for (let i = 0; i < cells; i++) {
+    const d = new Date(y, m, 1 - lead + i);
+    const key = ymd(d);
+    const mark = markOf(key);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "day";
+    btn.dataset.date = key;
+    if (d.getMonth() !== m) btn.classList.add("out");
+    if (d.getDay() === 6) btn.classList.add("sat");
+    if (d.getDay() === 0) btn.classList.add("sun");
+    if (mark?.holiday) btn.classList.add("hol");
+    if (key === t) btn.classList.add("today");
+    const num = document.createElement("span");
+    num.className = "num"; num.textContent = d.getDate();
+    btn.append(num);
+    if (mark) {
+      const tag = document.createElement("span");
+      tag.className = "tag" + (mark.holiday ? " hol" : "");
+      tag.textContent = mark.names[0];
+      btn.append(tag);
+    }
+    const evs = store.eventsOn(key);
+    const room = mark ? maxChips - 1 : maxChips;
+    evs.slice(0, evs.length > room ? room - 1 : room).forEach((e) => {
+      const c = document.createElement("span");
+      c.className = "chip" + (e.done ? " done" : "");
+      c.textContent = e.title;
+      btn.append(c);
+    });
+    if (evs.length > room) {
+      const more = document.createElement("span");
+      more.className = "more"; more.textContent = `+${evs.length - (room - 1)}`;
+      btn.append(more);
+    }
+    btn.setAttribute("aria-label", `${d.getMonth() + 1}월 ${d.getDate()}일${mark ? ", " + mark.names.join(", ") : ""}${evs.length ? `, 일정 ${evs.length}개` : ""}`);
+    el.append(btn);
+  }
+}
+
+export function renderCalendar() {
+  const y = cur.getFullYear(), m = cur.getMonth();
+  $("cal-title").textContent = y === new Date().getFullYear() ? `${m + 1}월` : `${y}년 ${m + 1}월`;
+  [-1, 0, 1].forEach((o, i) => renderMonth($("month-" + i), new Date(y, m + o, 1)));
+  centerMonths();
+}
+function centerMonths() {
+  const prev = monthsEl.style.scrollBehavior;
+  monthsEl.style.scrollBehavior = "auto";
+  monthsEl.scrollLeft = monthsEl.clientWidth;
+  monthsEl.style.scrollBehavior = prev;
+}
+function shiftMonth(n) { cur = new Date(cur.getFullYear(), cur.getMonth() + n, 1); renderCalendar(); }
+
+let scrollTimer = null;
+monthsEl.addEventListener("scroll", () => {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => {
+    const w = monthsEl.clientWidth;
+    if (!w) return;
+    const idx = Math.round(monthsEl.scrollLeft / w);
+    if (idx !== 1) shiftMonth(idx - 1);
+  }, 90);
+});
+monthsEl.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft") slide(-1);
+  if (e.key === "ArrowRight") slide(1);
+});
+function slide(n) { monthsEl.scrollTo({ left: monthsEl.clientWidth * (1 + n), behavior: "smooth" }); }
+monthsEl.addEventListener("click", (e) => {
+  const day = e.target.closest(".day");
+  if (day) openSheet(day.dataset.date);
+});
+$("cal-today").addEventListener("click", () => { const n = new Date(); cur = new Date(n.getFullYear(), n.getMonth(), 1); renderCalendar(); });
+window.addEventListener("resize", centerMonths);
+
+/* ---------- 날짜 상세 시트 ---------- */
+let sheetDate = null, editId = null;
+function dday(date) {
+  const diff = Math.round((parse(date) - parse(today())) / 86400000);
+  return diff === 0 ? "오늘" : diff > 0 ? `D - ${diff}` : `D + ${-diff}`;
+}
+function openSheet(date) {
+  sheetDate = date;
+  showPane(false);
+  renderSheet();
+  $("backdrop").hidden = false; $("sheet").hidden = false;
+}
+function closeSheets() {
+  $("backdrop").hidden = true; $("sheet").hidden = true; $("settings").hidden = true;
+  sheetDate = null; editId = null;
+}
+function showPane(edit) { $("sheet-list-pane").hidden = edit; $("edit-pane").hidden = !edit; }
+function metaOf(e) {
+  const parts = [e.time || "할 일"];
+  if (e.notify) parts.push(e.notifyMinutesBefore ? `알림 ${beforeText(e.notifyMinutesBefore)}` : "알림 정시");
+  if (e.source === "claude") parts.push("Claude가 추가");
+  return parts.join(" · ");
+}
+function beforeText(min) { return min >= 1440 ? `${Math.round(min / 1440)}일 전` : min >= 60 ? `${Math.round(min / 60)}시간 전` : `${min}분 전`; }
+function renderSheet() {
+  const d = parse(sheetDate), mark = markOf(sheetDate);
+  $("sheet-date").textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEK[d.getDay()]})`;
+  $("sheet-sub").textContent = [dday(sheetDate), ...(mark ? mark.names : [])].join(" · ");
+  const ul = $("sheet-list");
+  ul.textContent = "";
+  const evs = store.eventsOn(sheetDate);
+  if (!evs.length) {
+    const p = document.createElement("li");
+    p.className = "empty"; p.style.cssText = "background:none;border:0;min-height:0";
+    p.textContent = "아직 일정이 없습니다.";
+    ul.append(p);
+  }
+  for (const e of evs) ul.append(itemRow({
+    title: e.title, meta: metaOf(e), done: e.done,
+    onToggle: () => { store.updateEvent(e.id, { done: !e.done }); renderSheet(); renderCalendar(); },
+    onOpen: () => openEdit(e.id),
+  }));
+}
+function itemRow({ title, meta, done, onToggle, onOpen, onDelete }) {
+  const li = document.createElement("li");
+  if (done) li.classList.add("done");
+  const body = document.createElement(onOpen ? "button" : "div");
+  if (onOpen) { body.type = "button"; body.addEventListener("click", onOpen); }
+  body.className = "body";
+  const t = document.createElement("span"); t.className = "title"; t.textContent = title;
+  body.append(t);
+  if (meta) { const s = document.createElement("span"); s.className = "meta"; s.textContent = meta; body.append(s); }
+  li.append(body);
+  if (onDelete) {
+    const x = document.createElement("button");
+    x.type = "button"; x.className = "del"; x.textContent = "✕"; x.setAttribute("aria-label", `${title} 삭제`);
+    x.addEventListener("click", onDelete); li.append(x);
+  }
+  const c = document.createElement("button");
+  c.type = "button"; c.className = "check"; c.setAttribute("aria-label", `${title}, ${done ? "완료됨" : "완료 표시"}`);
+  c.append(document.createElement("i"));
+  c.addEventListener("click", onToggle);
+  li.append(c);
+  return li;
+}
+$("sheet-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const v = $("sheet-input").value.trim();
+  if (!v || !sheetDate) return;
+  store.addEvent({ title: v, date: sheetDate });
+  $("sheet-input").value = "";
+  renderSheet(); renderCalendar();
+});
+function openEdit(id) {
+  const e = store.data.events.find((x) => x.id === id);
+  if (!e) return;
+  editId = id;
+  $("edit-title").value = e.title; $("edit-date").value = e.date; $("edit-time").value = e.time || "";
+  $("edit-notify").checked = e.notify; $("edit-before").value = String(e.notifyMinutesBefore);
+  if ($("edit-before").value !== String(e.notifyMinutesBefore)) $("edit-before").value = "0";
+  $("edit-memo").value = e.memo;
+  $("edit-before-wrap").hidden = !e.notify;
+  showPane(true);
+}
+$("edit-notify").addEventListener("change", () => { $("edit-before-wrap").hidden = !$("edit-notify").checked; });
+$("edit-back").addEventListener("click", () => showPane(false));
+$("edit-pane").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if (!editId) return;
+  const date = $("edit-date").value;
+  store.updateEvent(editId, {
+    title: $("edit-title").value, date, time: $("edit-time").value || null,
+    notify: $("edit-notify").checked, notifyMinutesBefore: +$("edit-before").value, memo: $("edit-memo").value,
+  });
+  sheetDate = date; showPane(false); renderSheet(); renderCalendar();
+});
+$("edit-delete").addEventListener("click", () => {
+  if (editId) store.removeEvent(editId);
+  showPane(false); renderSheet(); renderCalendar();
+});
+$("sheet-close").addEventListener("click", closeSheets);
+$("backdrop").addEventListener("click", closeSheets);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheets(); });
+
+/* ---------- 목표 ---------- */
+let goalMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+let goalYear = new Date().getFullYear();
+function renderGoals() {
+  const mKey = `${goalMonth.getFullYear()}-${pad(goalMonth.getMonth() + 1)}`;
+  $("goal-month-label").textContent = `${goalMonth.getFullYear()}년 ${goalMonth.getMonth() + 1}월`;
+  $("goal-year-label").textContent = `${goalYear}년`;
+  fillGoals($("goal-month-list"), "month", mKey, "이 달의 목표를 적어 보세요.");
+  fillGoals($("goal-year-list"), "year", String(goalYear), "올해 이루고 싶은 일을 적어 보세요.");
+}
+function fillGoals(ul, scope, period, emptyText) {
+  ul.textContent = "";
+  const items = store.data.goals.filter((g) => g.scope === scope && g.period === period);
+  if (!items.length) {
+    const li = document.createElement("li");
+    li.className = "empty"; li.style.cssText = "background:none;border:0;min-height:0";
+    li.textContent = emptyText; ul.append(li);
+  }
+  for (const g of items) ul.append(itemRow({
+    title: g.text, done: g.done,
+    onToggle: () => { g.done = !g.done; store.save(); renderGoals(); },
+    onDelete: () => { store.data.goals = store.data.goals.filter((x) => x.id !== g.id); store.save(); renderGoals(); },
+  }));
+}
+function addGoal(scope, period, input) {
+  const v = input.value.trim();
+  if (!v) return;
+  store.data.goals.push({ id: uid(), scope, period, text: v.slice(0, 200), done: false, createdAt: new Date().toISOString() });
+  store.save(); input.value = ""; renderGoals();
+}
+$("goal-month-form").addEventListener("submit", (e) => { e.preventDefault(); addGoal("month", `${goalMonth.getFullYear()}-${pad(goalMonth.getMonth() + 1)}`, $("goal-month-input")); });
+$("goal-year-form").addEventListener("submit", (e) => { e.preventDefault(); addGoal("year", String(goalYear), $("goal-year-input")); });
+$("goal-month-prev").addEventListener("click", () => { goalMonth = new Date(goalMonth.getFullYear(), goalMonth.getMonth() - 1, 1); renderGoals(); });
+$("goal-month-next").addEventListener("click", () => { goalMonth = new Date(goalMonth.getFullYear(), goalMonth.getMonth() + 1, 1); renderGoals(); });
+$("goal-year-prev").addEventListener("click", () => { goalYear--; renderGoals(); });
+$("goal-year-next").addEventListener("click", () => { goalYear++; renderGoals(); });
+
+/* ---------- 메뉴 ---------- */
+function showTab(name) {
+  for (const v of ["goals", "calendar", "chat"]) $("view-" + v).hidden = v !== name;
+  document.querySelectorAll(".tabs button").forEach((b) => b.dataset.tab === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  if (name === "calendar") renderCalendar();
+  if (name === "goals") renderGoals();
+  if (name === "chat") refreshChat();
+}
+document.querySelector(".tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-tab]");
+  if (b) showTab(b.dataset.tab);
+});
+
+/* ---------- 설정: 백업 ---------- */
+$("backup-export").addEventListener("click", async () => {
+  const text = JSON.stringify(store.data, null, 2);
+  $("backup-text").value = text;
+  try { await navigator.clipboard.writeText(text); $("backup-msg").textContent = "클립보드에 복사했습니다."; }
+  catch { $("backup-msg").textContent = "위 내용을 직접 복사해 보관하세요."; }
+});
+$("backup-import").addEventListener("click", () => {
+  try {
+    store.replace(JSON.parse($("backup-text").value));
+    $("backup-msg").textContent = `불러왔습니다. 일정 ${store.data.events.length}개, 목표 ${store.data.goals.length}개.`;
+    renderCalendar(); renderGoals();
+  } catch (err) {
+    $("backup-msg").textContent = "불러오지 못했습니다. 내보낸 JSON 전체를 붙여 넣었는지 확인하세요. (" + err.message + ")";
+  }
+});
+$("settings-close").addEventListener("click", closeSheets);
+
+/* ---------- 시작 ---------- */
+store.load();
+initChat({ store, onDataChange: () => { renderCalendar(); renderGoals(); } });
+showTab("calendar");
+loadHolidays().then(renderCalendar);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) renderCalendar(); });
+
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  navigator.serviceWorker.register("sw.js").catch(() => { /* 지원하지 않는 환경에서는 온라인 전용으로 동작한다 */ });
+}
