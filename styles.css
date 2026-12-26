@@ -85,7 +85,7 @@ h3 { font-size: 15px; font-weight: 700; margin-top: 20px; }
   flex: 0 0 auto; font-size: 9.5px; line-height: 1.35; text-align: left; white-space: nowrap; overflow: hidden;
   background: var(--chip); border-left: 2px solid var(--chip-bar); border-radius: 3px; padding: 0 2px; color: #dbe7f7;
 }
-.chip.done, .chip.past { opacity: .35; text-decoration: line-through; -webkit-text-decoration-style: double; text-decoration-style: double; }
+.chip.done, .chip.past { opacity: .4; background-image: linear-gradient(to bottom, transparent 20%, #c9d3e2 20%, #c9d3e2 29%, transparent 29%, transparent 46%, #c9d3e2 46%, #c9d3e2 55%, transparent 55%, transparent 72%, #c9d3e2 72%, #c9d3e2 81%, transparent 81%); }
 .more { flex: 0 0 auto; font-size: 9px; line-height: 1.1; color: var(--muted); }
 
 /* 메뉴 */
@@ -126,11 +126,11 @@ h3 { font-size: 15px; font-weight: 700; margin-top: 20px; }
 .list .body { flex: 1; min-width: 0; text-align: left; padding: 6px 0; }
 .list .title { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .list .meta { display: block; font-size: 12px; color: var(--muted); }
-/* 완료한 줄: 두 줄로 긋고 글자와 줄 전체를 흐리게 해서 내용이 눈에 덜 띄게 한다 */
+/* 완료한 줄: 세 줄로 긋고 글자와 줄 전체를 흐리게 해서 내용이 눈에 덜 띄게 한다 */
 .list li.done, .list li.past { background: #181e28; border-left-color: #4a5a70; }
 .list li.done .title, .list li.past .title {
-  text-decoration: line-through; -webkit-text-decoration-style: double; text-decoration-style: double;
-  text-decoration-thickness: 2px; text-decoration-color: #8b8f98; color: #555b66;
+  display: inline; color: #555b66; -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  background-image: linear-gradient(to bottom, transparent 20%, #8b8f98 20%, #8b8f98 29%, transparent 29%, transparent 46%, #8b8f98 46%, #8b8f98 55%, transparent 55%, transparent 72%, #8b8f98 72%, #8b8f98 81%, transparent 81%);
 }
 .list li.done .meta, .list li.past .meta { color: #4a4f58; }
 .check { flex: 0 0 auto; width: 40px; height: 40px; display: grid; place-items: center; }
