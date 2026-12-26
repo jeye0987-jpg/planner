@@ -71,11 +71,14 @@ export const isLocked = () => !$("lock").hidden;
 async function tryBio(silent) {
   const cfg = read();
   if (!cfg?.credId) return;
+  if (!silent) $("lock-msg").textContent = "Face ID를 요청하는 중…";
+  // 창이 뜨지 않고 멈춰 있으면 알 수 있게, 몇 초 뒤에도 답이 없으면 안내를 띄운다.
+  const slow = setTimeout(() => { if (!$("lock").hidden) $("lock-msg").textContent = "Face ID 창이 뜨지 않습니다. 비밀번호로 연 뒤 설정에서 잠금을 껐다 켜서 Face ID를 다시 등록해 주세요."; }, 6000);
   try { await verifyBio(cfg.credId); unlock(); }
   catch (err) {
     if (err?.name === "AbortError") return; // 새 요청으로 바뀐 것이다
-    $("lock-msg").textContent = silent ? "‘Face ID로 열기’를 눌러 주세요." : "Face ID로 확인하지 못했습니다. 다시 누르거나 비밀번호를 입력하세요.";
-  }
+    $("lock-msg").textContent = (silent ? "‘Face ID로 열기’를 눌러 주세요." : "Face ID로 확인하지 못했습니다. 다시 누르거나 비밀번호를 입력하세요.") + ` (${err?.name || "오류"})`;
+  } finally { clearTimeout(slow); }
 }
 async function tryPin() {
   const cfg = read(), pin = $("lock-pin").value;
@@ -107,7 +110,7 @@ async function enable() {
   let note = "잠금을 켰습니다.";
   if (canBio()) {
     try { cfg.credId = await registerBio(); }
-    catch { note = "Face ID 등록을 마치지 못해 비밀번호로만 잠급니다. 잠금을 껐다 켜면 다시 등록할 수 있습니다."; }
+    catch (err) { console.warn(err); note = `(${err?.name || "오류"}) ` + "Face ID 등록을 마치지 못해 비밀번호로만 잠급니다. 잠금을 껐다 켜면 다시 등록할 수 있습니다."; }
   } else note = "이 기기는 Face ID 같은 생체 인증을 지원하지 않아 비밀번호로만 잠급니다.";
   if (!write(cfg)) { renderSettings("이 브라우저에서는 잠금 설정을 저장할 수 없습니다."); return; }
   $("lock-new-pin").value = "";
