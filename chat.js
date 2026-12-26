@@ -39,6 +39,10 @@ function renderKeyStatus() {
   const k = getKey();
   $("key-status").textContent = k ? `API 키가 이 기기에 저장되어 있습니다 (…${k.slice(-4)}).` : "저장된 API 키가 없습니다.";
   $("key-remove").hidden = !k;
+  const u = usageSummary();
+  $("usage-status").textContent = u.requests
+    ? `채팅 사용량: 요청 ${u.requests.toLocaleString()}회, 토큰 ${u.total_tokens.toLocaleString()}개, 추정 요금 약 $${u.estimated_usd.toFixed(2)} (${u.recorded_since.slice(0, 10)}부터, 이 기기 기준)`
+    : "채팅 사용량: 아직 기록이 없습니다.";
 }
 export function refreshChat() {
   const online = navigator.onLine, hasKey = !!getKey();
@@ -203,6 +207,12 @@ export function buildTools(betaTool) {
       },
     }),
     betaTool({
+      name: "get_usage",
+      description: "이 플래너 채팅에서 지금까지 쓴 토큰 수와 추정 요금을 읽는다. 사용자가 토큰 사용량이나 요금을 물을 때 쓴다.",
+      inputSchema: { type: "object", properties: {} },
+      run: async () => JSON.stringify(usageSummary()),
+    }),
+    betaTool({
       name: "add_rule",
       description: "반복 규칙 하나를 만든다. 규칙은 날짜를 미리 만들지 않고 끝없이 적용되므로, 반복되는 일정은 항상 이 도구를 쓴다. 예: '매달 말일은 월세날' → type monthly_last. '10월 20일 기준 100일마다 기념일' → type every_days, base, interval 100.",
       inputSchema: { type: "object", properties: {
@@ -306,6 +316,7 @@ function systemPrompt() {
     "일정을 바꾸는 요청에는 도구를 써서 실제로 반영한 다음, 무엇을 몇 건 반영했는지 한두 문장으로 알려 주세요. 도구를 쓰지 않고 반영했다고 말하지 마세요.",
     "반복되는 일정(매주, 매달, 매달 말일, 매년, 음력 생일, ○일마다 기념일)은 날짜를 여러 개 넣지 말고 add_rule 로 규칙 하나만 만드세요. 규칙은 끝없이 적용됩니다.",
     "앱에는 규칙을 보는 화면이 없습니다. 규칙은 이 대화로만 관리하므로, 사용자가 규칙을 보여 달라고 하면 list_rules 로 읽어 번호를 붙여 제목과 반복 방식을 한 줄씩 빠짐없이 알려 주세요. 고치거나 지워 달라고 하면 update_rule, delete_rule 을 쓰세요.",
+    "사용자가 토큰 사용량이나 요금을 물으면 get_usage 로 읽어, 기록 시작일, 요청 수, 입력·출력 토큰, 추정 요금(달러와 대략의 원화)을 짧게 알려 주세요. 추정치라는 점도 한 줄로 덧붙이세요.",
     rulesNote(),
     "날짜가 모호해서 틀린 일정이 들어갈 수 있으면 넣기 전에 한 가지만 물어보세요.",
     "답은 짧은 평문으로 씁니다. 마크다운 기호는 쓰지 않습니다.",
@@ -317,6 +328,48 @@ function rulesNote() {
   const rules = store.data.rules;
   if (!rules.length) return "지금 저장된 반복 규칙은 없습니다.";
   return "지금 저장된 반복 규칙 (정확한 값은 list_rules 로 확인):\n" + rules.slice(0, 100).map((r) => `- ${r.title}: ${describeRule(r)} [id ${r.id}]`).join("\n");
+}
+
+/* ---------- 사용량 기록 ---------- */
+// Anthropic 이 응답마다 알려 주는 토큰 수를 이 기기에 더해 둔다. 요금은 공개 단가로 계산한 추정치다.
+const USAGE_KEY = "planner.usage.v1";
+const PRICE = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 }; // 100만 토큰당 달러 (Claude Opus 5.6)
+function readUsage() { try { return JSON.parse(localStorage.getItem(USAGE_KEY)) || {}; } catch { return {}; } }
+function addUsage(u) {
+  const all = readUsage(), now = new Date();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  all.since ||= now.toISOString();
+  all.months ||= {};
+  const m = (all.months[month] ||= { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  m.requests += 1; m.input += u.input_tokens || 0; m.output += u.output_tokens || 0;
+  m.cacheRead += u.cache_read_input_tokens || 0; m.cacheWrite += u.cache_creation_input_tokens || 0;
+  try { localStorage.setItem(USAGE_KEY, JSON.stringify(all)); } catch { /* 기록 실패는 대화를 막지 않는다 */ }
+}
+const costOf = (m) => (m.input * PRICE.input + m.output * PRICE.output + m.cacheRead * PRICE.cacheRead + m.cacheWrite * PRICE.cacheWrite) / 1e6;
+export function usageSummary() {
+  const all = readUsage(), months = all.months || {};
+  const total = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const by_month = Object.keys(months).sort().map((k) => {
+    for (const f in total) total[f] += months[k][f] || 0;
+    return { month: k, requests: months[k].requests, input_tokens: months[k].input + months[k].cacheRead + months[k].cacheWrite, output_tokens: months[k].output, estimated_usd: +costOf(months[k]).toFixed(3) };
+  });
+  return {
+    recorded_since: all.since || null, requests: total.requests,
+    input_tokens: total.input + total.cacheRead + total.cacheWrite, output_tokens: total.output,
+    total_tokens: total.input + total.cacheRead + total.cacheWrite + total.output,
+    estimated_usd: +costOf(total).toFixed(3), by_month,
+    note: "이 기기의 플래너 채팅에서 쓴 양만 기록한 것이며 요금은 추정치. 정확한 청구액은 Anthropic Console 에서 확인.",
+  };
+}
+async function countingFetch(url, init) {
+  const res = await fetch(url, init);
+  try {
+    if (res.ok && String(url).includes("/v1/messages")) {
+      const body = await res.clone().json();
+      if (body?.usage) addUsage(body.usage);
+    }
+  } catch { /* 응답을 못 읽어도 대화는 계속한다 */ }
+  return res;
 }
 
 async function send() {
@@ -331,7 +384,7 @@ async function send() {
   const wait = addMsg("note", "Claude가 답하는 중…");
   try {
     sdk ||= await import("./vendor/anthropic.js");
-    const client = new sdk.Anthropic({ apiKey: getKey(), dangerouslyAllowBrowser: true });
+    const client = new sdk.Anthropic({ apiKey: getKey(), dangerouslyAllowBrowser: true, fetch: countingFetch });
     const runner = client.beta.messages.toolRunner({
       model: MODEL,
       max_tokens: 16000,
