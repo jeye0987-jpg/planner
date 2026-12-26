@@ -57,26 +57,35 @@ function initVoice() {
   const btn = $("chat-mic"), input = $("chat-input");
   if (!SR) return;
   btn.hidden = false;
-  let rec = null, baseText = "";
-  const stop = () => { btn.classList.remove("rec"); btn.setAttribute("aria-label", "음성으로 입력"); rec = null; };
+  let rec = null, baseText = "", watchdog = null, told = false;
+  const stop = () => { clearTimeout(watchdog); btn.classList.remove("rec"); btn.setAttribute("aria-label", "음성으로 입력"); rec = null; };
+  // 이 기기에서 음성 인식이 안 되면 입력칸을 열어 키보드의 마이크로 말할 수 있게 한다.
+  const fallback = () => {
+    try { rec?.abort(); } catch { /* 이미 끝났다 */ }
+    stop();
+    input.focus();
+    if (!told) { told = true; addMsg("note", "이 화면에서는 마이크 버튼의 음성 인식이 동작하지 않습니다. 키보드 오른쪽 아래의 마이크를 눌러 말해 주세요."); }
+  };
   btn.addEventListener("click", () => {
-    if (rec) { rec.stop(); return; }
+    if (rec) { try { rec.stop(); } catch { /* 무시 */ } stop(); return; }
     rec = new SR();
     rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false;
     baseText = input.value ? input.value.replace(/\s*$/, " ") : "";
+    let started = false;
+    rec.onstart = rec.onaudiostart = () => { started = true; clearTimeout(watchdog); };
     rec.onresult = (e) => {
+      started = true; clearTimeout(watchdog);
       let text = "";
       for (const r of e.results) text += r[0].transcript;
       input.value = baseText + text;
       input.dispatchEvent(new Event("input"));
     };
-    rec.onerror = (e) => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") addMsg("note", "마이크 사용이 허용되지 않았습니다. 아이폰 설정에서 마이크와 음성 인식을 허용하거나, 키보드의 마이크 버튼을 써 주세요.");
-      else if (e.error !== "no-speech" && e.error !== "aborted") addMsg("note", "음성을 인식하지 못했습니다. 다시 시도하거나 키보드의 마이크 버튼을 써 주세요.");
-    };
+    rec.onerror = (e) => { if (e.error !== "no-speech" && e.error !== "aborted") fallback(); };
     rec.onend = stop;
-    try { rec.start(); btn.classList.add("rec"); btn.setAttribute("aria-label", "음성 입력 중지"); }
-    catch { stop(); }
+    try {
+      rec.start(); btn.classList.add("rec"); btn.setAttribute("aria-label", "음성 입력 중지");
+      watchdog = setTimeout(() => { if (!started) fallback(); }, 2500); // 시작 신호가 없으면 막힌 것으로 본다
+    } catch { fallback(); }
   });
 }
 
