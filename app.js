@@ -697,6 +697,7 @@ async function checkUpdate() {
 readVersion(false).then((v) => { runningVersion = v; $("app-version").textContent = "앱 버전: " + v; checkUpdate(); }).catch(() => {});
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
 window.addEventListener("online", checkUpdate);
+document.addEventListener("planner:unlocked", checkUpdate);
 setInterval(checkUpdate, 10 * 60 * 1000);
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {

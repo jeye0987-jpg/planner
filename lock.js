@@ -16,10 +16,16 @@ async function hashPin(pin, salt) {
   const key = await crypto.subtle.importKey("raw", enc.encode(pin), "PBKDF2", false, ["deriveBits"]);
   return b64(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 200000 }, key, 256));
 }
+// 인증 요청은 한 번에 하나만 둔다. 앞선 요청이 남아 있으면 새 요청의 창이 뜨지 않으므로 먼저 취소한다.
+let pending = null;
 const canBio = () => !!(window.PublicKeyCredential && navigator.credentials);
 
 async function registerBio() {
+  pending?.abort(); // 잠금 화면에서 보낸 확인 요청이 남아 있으면 등록 창이 뜨지 않는다
+  const ctl = pending = new AbortController();
+  const giveUp = setTimeout(() => ctl.abort(), 30000); // 등록 창이 끝내 뜨지 않으면 비밀번호만으로 잠근다
   const cred = await navigator.credentials.create({
+    signal: ctl.signal,
     publicKey: {
       challenge: rand(32),
       rp: { name: "개인 플래너" },
@@ -29,15 +35,19 @@ async function registerBio() {
       timeout: 60000,
     },
   });
+  clearTimeout(giveUp); if (pending === ctl) pending = null;
   return b64(cred.rawId);
 }
-// 확인 요청은 한 번에 하나만 둔다. 앞선 요청이 남아 있으면 Safari 가 새 요청을 거절하므로 먼저 취소한다.
-let pending = null;
-async function verifyBio(credId) {
+async function verifyBio(credId, auto) {
   pending?.abort();
   const ctl = pending = new AbortController();
+  // 앱을 열자마자 자동으로 보낸 요청은 창이 뜨지 않은 채 멈출 수 있다. 그대로 두면 이후 요청이 모두 막히므로 몇 초 뒤 거둔다.
+  const giveUp = auto ? setTimeout(() => ctl.abort(), 8000) : null;
+  try { await getAssertion(credId, ctl.signal); } finally { clearTimeout(giveUp); if (pending === ctl) pending = null; }
+}
+async function getAssertion(credId, signal) {
   await navigator.credentials.get({
-    signal: ctl.signal,
+    signal,
     publicKey: {
       challenge: rand(32),
       allowCredentials: [{ type: "public-key", id: unb64(credId), transports: ["internal"] }],
@@ -61,8 +71,10 @@ function showLock() {
 // 잠금을 푼 시각을 이 실행 동안만 기억한다. 앱이 새 버전을 받아 스스로 새로 고칠 때 다시 잠기지 않게 하기 위해서다.
 const UNLOCK_KEY = "planner.unlockedAt";
 function unlock() {
+  pending?.abort(); pending = null; // 비밀번호로 열었을 때 남아 있는 Face ID 요청을 거둔다
   $("lock").hidden = true; fails = 0; $("lock-pin").value = "";
   try { sessionStorage.setItem(UNLOCK_KEY, String(Date.now())); } catch { /* 없어도 된다 */ }
+  document.dispatchEvent(new Event("planner:unlocked")); // 잠긴 동안 미뤄 둔 업데이트 확인을 지금 한다
 }
 function recentlyUnlocked() {
   try { return Date.now() - Number(sessionStorage.getItem(UNLOCK_KEY) || 0) < RELOCK_MS; } catch { return false; }
@@ -74,9 +86,9 @@ async function tryBio(silent) {
   if (!silent) $("lock-msg").textContent = "Face ID를 요청하는 중…";
   // 창이 뜨지 않고 멈춰 있으면 알 수 있게, 몇 초 뒤에도 답이 없으면 안내를 띄운다.
   const slow = setTimeout(() => { if (!$("lock").hidden) $("lock-msg").textContent = "Face ID 창이 뜨지 않습니다. 비밀번호로 연 뒤 설정에서 잠금을 껐다 켜서 Face ID를 다시 등록해 주세요."; }, 6000);
-  try { await verifyBio(cfg.credId); unlock(); }
+  try { await verifyBio(cfg.credId, silent); unlock(); }
   catch (err) {
-    if (err?.name === "AbortError") return; // 새 요청으로 바뀐 것이다
+    if (err?.name === "AbortError") { if (silent && !$("lock").hidden && !pending) $("lock-msg").textContent = "‘Face ID로 열기’를 눌러 주세요."; return; }
     $("lock-msg").textContent = (silent ? "‘Face ID로 열기’를 눌러 주세요." : "Face ID로 확인하지 못했습니다. 다시 누르거나 비밀번호를 입력하세요.") + ` (${err?.name || "오류"})`;
   } finally { clearTimeout(slow); }
 }
@@ -105,6 +117,7 @@ async function enable() {
   const pin = $("lock-new-pin").value.trim();
   if (!/^\d{4,8}$/.test(pin)) { renderSettings("비상용 비밀번호는 숫자 4~8자리로 입력하세요."); return; }
   if (!crypto.subtle) { renderSettings("이 브라우저에서는 잠금을 쓸 수 없습니다."); return; }
+  renderSettings("잠금을 켜는 중… Face ID 등록 창이 뜨면 승인해 주세요.");
   const salt = rand(16);
   const cfg = { salt: b64(salt), pinHash: await hashPin(pin, salt), credId: null };
   let note = "잠금을 켰습니다.";
