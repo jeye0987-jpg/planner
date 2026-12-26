@@ -31,8 +31,13 @@ async function registerBio() {
   });
   return b64(cred.rawId);
 }
+// 확인 요청은 한 번에 하나만 둔다. 앞선 요청이 남아 있으면 Safari 가 새 요청을 거절하므로 먼저 취소한다.
+let pending = null;
 async function verifyBio(credId) {
+  pending?.abort();
+  const ctl = pending = new AbortController();
   await navigator.credentials.get({
+    signal: ctl.signal,
     publicKey: {
       challenge: rand(32),
       allowCredentials: [{ type: "public-key", id: unb64(credId), transports: ["internal"] }],
@@ -53,12 +58,24 @@ function showLock() {
   $("lock-pin").value = "";
   if (cfg.credId && canBio()) tryBio(true);
 }
-function unlock() { $("lock").hidden = true; fails = 0; $("lock-pin").value = ""; }
+// 잠금을 푼 시각을 이 실행 동안만 기억한다. 앱이 새 버전을 받아 스스로 새로 고칠 때 다시 잠기지 않게 하기 위해서다.
+const UNLOCK_KEY = "planner.unlockedAt";
+function unlock() {
+  $("lock").hidden = true; fails = 0; $("lock-pin").value = "";
+  try { sessionStorage.setItem(UNLOCK_KEY, String(Date.now())); } catch { /* 없어도 된다 */ }
+}
+function recentlyUnlocked() {
+  try { return Date.now() - Number(sessionStorage.getItem(UNLOCK_KEY) || 0) < RELOCK_MS; } catch { return false; }
+}
+export const isLocked = () => !$("lock").hidden;
 async function tryBio(silent) {
   const cfg = read();
   if (!cfg?.credId) return;
   try { await verifyBio(cfg.credId); unlock(); }
-  catch { if (!silent) $("lock-msg").textContent = "Face ID로 확인하지 못했습니다. 다시 시도하거나 비밀번호를 입력하세요."; }
+  catch (err) {
+    if (err?.name === "AbortError") return; // 새 요청으로 바뀐 것이다
+    $("lock-msg").textContent = silent ? "‘Face ID로 열기’를 눌러 주세요." : "Face ID로 확인하지 못했습니다. 다시 누르거나 비밀번호를 입력하세요.";
+  }
 }
 async function tryPin() {
   const cfg = read(), pin = $("lock-pin").value;
@@ -115,6 +132,6 @@ export function initLock() {
     else if (read() && hiddenAt && Date.now() - hiddenAt > RELOCK_MS && $("lock").hidden) showLock();
   });
   renderSettings();
-  showLock();
+  if (!recentlyUnlocked()) showLock();
 }
 export { renderSettings as refreshLockSettings };

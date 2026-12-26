@@ -1,6 +1,6 @@
 // 개인 플래너: 캘린더, 목표, 저장소. 채팅은 chat.js 가 맡는다.
 import { initChat, refreshChat } from "./chat.js";
-import { initLock } from "./lock.js";
+import { initLock, isLocked } from "./lock.js";
 import { initSync, connectSync, disconnectSync, syncNow, syncInfo } from "./sync.js";
 import { normRule, ruleDatesInMonth, describeRule, lunarToSolar } from "./rules.js";
 
@@ -682,6 +682,7 @@ async function readVersion(bust) {
 }
 async function checkUpdate() {
   if (!navigator.onLine || !runningVersion) return;
+  if (isLocked()) return; // 잠금 화면에서 Face ID 를 기다리는 동안 새로 고치면 확인이 끊긴다
   if (!$("sheet").hidden || !$("settings").hidden || document.activeElement?.matches?.("input, textarea")) return; // 입력 중에는 건드리지 않는다
   try {
     const latest = await readVersion(true);
