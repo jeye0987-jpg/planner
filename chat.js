@@ -30,6 +30,7 @@ export function initChat(opts) {
     $("backdrop").hidden = false; $("settings").hidden = false;
   });
   $("chat-form").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+  initVoice();
   $("chat-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
@@ -48,6 +49,37 @@ export function refreshChat() {
     addMsg("note", "일정을 말로 넣어 보세요. 예: “매주 월요일 9시에 주간 회의 넣어줘”, “3월 2일부터 100일마다 기념일 넣어줘”");
   }
 }
+/* ---------- 음성 입력 ---------- */
+// 마이크를 누르면 말한 내용이 입력칸에 글자로 들어간다. 보내기는 직접 누른다.
+// 브라우저가 음성 인식을 지원하지 않으면 버튼을 숨긴다(이때는 키보드의 마이크를 쓴다).
+function initVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = $("chat-mic"), input = $("chat-input");
+  if (!SR) return;
+  btn.hidden = false;
+  let rec = null, baseText = "";
+  const stop = () => { btn.classList.remove("rec"); btn.setAttribute("aria-label", "음성으로 입력"); rec = null; };
+  btn.addEventListener("click", () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR();
+    rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false;
+    baseText = input.value ? input.value.replace(/\s*$/, " ") : "";
+    rec.onresult = (e) => {
+      let text = "";
+      for (const r of e.results) text += r[0].transcript;
+      input.value = baseText + text;
+      input.dispatchEvent(new Event("input"));
+    };
+    rec.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") addMsg("note", "마이크 사용이 허용되지 않았습니다. 아이폰 설정에서 마이크와 음성 인식을 허용하거나, 키보드의 마이크 버튼을 써 주세요.");
+      else if (e.error !== "no-speech" && e.error !== "aborted") addMsg("note", "음성을 인식하지 못했습니다. 다시 시도하거나 키보드의 마이크 버튼을 써 주세요.");
+    };
+    rec.onend = stop;
+    try { rec.start(); btn.classList.add("rec"); btn.setAttribute("aria-label", "음성 입력 중지"); }
+    catch { stop(); }
+  });
+}
+
 function addMsg(kind, text) {
   const d = document.createElement("div");
   d.className = "msg " + kind;

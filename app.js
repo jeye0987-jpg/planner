@@ -658,6 +658,7 @@ function syncViewport() {
   if (!vv) return;
   document.documentElement.style.setProperty("--vv-h", vv.height + "px");
   document.documentElement.style.setProperty("--vv-top", vv.offsetTop + "px");
+  document.documentElement.classList.toggle("kb", window.innerHeight - vv.height > 120); // 키보드가 올라온 상태
 }
 if (vv) { vv.addEventListener("resize", syncViewport); vv.addEventListener("scroll", syncViewport); syncViewport(); }
 
