@@ -703,3 +703,17 @@ setInterval(checkUpdate, 10 * 60 * 1000);
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
   navigator.serviceWorker.register("sw.js").catch(() => { /* 지원하지 않는 환경에서는 온라인 전용으로 동작한다 */ });
 }
+
+/* ---------- 키보드 위 ✓(완료)로 닫아도 추가 ---------- */
+// 아이폰 키보드 위의 ✓는 입력칸을 닫기만 하고 '완료' 신호를 주지 않는다.
+// 화면을 누르지 않았는데 입력칸이 닫혔다면 그 ✓를 누른 것으로 보고 내용을 추가한다.
+let lastPress = 0;
+document.addEventListener("pointerdown", () => { lastPress = Date.now(); }, true);
+document.addEventListener("touchstart", () => { lastPress = Date.now(); }, { capture: true, passive: true });
+for (const id of ["sheet-input", "goal-month-input", "goal-year-input"]) {
+  $(id).addEventListener("blur", (ev) => {
+    const el = ev.target;
+    if (!el.value.trim() || document.hidden || Date.now() - lastPress < 700) return;
+    el.form.requestSubmit();
+  });
+}
