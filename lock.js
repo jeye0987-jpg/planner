@@ -118,12 +118,15 @@ async function enable() {
   if (!/^\d{4,8}$/.test(pin)) { renderSettings("비상용 비밀번호는 숫자 4~8자리로 입력하세요."); return; }
   if (!crypto.subtle) { renderSettings("이 브라우저에서는 잠금을 쓸 수 없습니다."); return; }
   renderSettings("잠금을 켜는 중… Face ID 등록 창이 뜨면 승인해 주세요.");
+  // 등록 요청은 버튼을 누른 바로 그 순간에 보내야 아이폰이 창을 띄운다. 다른 계산보다 먼저 시작한다.
+  const bio = canBio() ? registerBio().then((id) => ({ id }), (err) => ({ err })) : null;
   const salt = rand(16);
   const cfg = { salt: b64(salt), pinHash: await hashPin(pin, salt), credId: null };
   let note = "잠금을 켰습니다.";
-  if (canBio()) {
-    try { cfg.credId = await registerBio(); }
-    catch (err) { console.warn(err); note = `(${err?.name || "오류"}) ` + "Face ID 등록을 마치지 못해 비밀번호로만 잠급니다. 잠금을 껐다 켜면 다시 등록할 수 있습니다."; }
+  if (bio) {
+    const r = await bio;
+    if (r.id) cfg.credId = r.id;
+    else note = `Face ID 등록 창이 뜨지 않아 비밀번호로만 잠급니다 (${r.err?.name || "오류"}). 아이폰을 껐다 켠 뒤 잠금을 껐다 켜면 다시 등록할 수 있습니다.`;
   } else note = "이 기기는 Face ID 같은 생체 인증을 지원하지 않아 비밀번호로만 잠급니다.";
   if (!write(cfg)) { renderSettings("이 브라우저에서는 잠금 설정을 저장할 수 없습니다."); return; }
   $("lock-new-pin").value = "";
