@@ -66,7 +66,10 @@ function initVoice() {
     input.focus();
     if (!told) { told = true; addMsg("note", "이 화면에서는 마이크 버튼의 음성 인식이 동작하지 않습니다. 키보드 오른쪽 아래의 마이크를 눌러 말해 주세요."); }
   };
+  // 아이폰 홈 화면 앱은 음성 인식을 막아 두어 눌러도 반응이 없다. 기다리지 않고 바로 키보드를 연다.
+  const blocked = navigator.standalone === true;
   btn.addEventListener("click", () => {
+    if (blocked) { input.focus(); if (!told) { told = true; addMsg("note", "키보드 오른쪽 아래의 마이크를 눌러 말해 주세요."); } return; }
     if (rec) { try { rec.stop(); } catch { /* 무시 */ } stop(); return; }
     rec = new SR();
     rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false;
